@@ -63,10 +63,14 @@ local kPauseDur = 0.75
 local rMinDist = 11
 local rMaxDist = 18
 local rHeightOff = 3.5
+local rSamples = 36
+local rJitterInterval = 0.14
 local uiUrl = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/Library.lua"
 local cfgRoot = "Rudra Rivals Ragebot"
 local cfgDir = cfgRoot .. "/Configs"
 local cfgFile = cfgDir .. "/autoqueue_cfg.json"
+
+local rng = Random.new()
 
 local st = {
 	on = false,
@@ -87,7 +91,10 @@ local st = {
 	kPhaseStart = 0,
 	kSaveCf = nil,
 	kSaveVel = nil,
-	kSaveRot = nil
+	kSaveRot = nil,
+	rLastRoll = 0,
+	rCachedPos = nil,
+	rCachedTgt = nil
 }
 
 local function setSt(t)
@@ -492,57 +499,67 @@ local function isClearLine(fromPos, toPos, tgtModel, lc)
 	return res == nil
 end
 
-local function gRangedThreatCf(th, tr, tgtModel, lc)
-	local anc = tr or th
-	local aimPt = (th and th.Position) or anc.Position
-	local basePos = anc.Position + Vector3.new(0, rHeightOff, 0)
-	local midDist = (rMinDist + rMaxDist) * 0.5
-	local bestPos = nil
-	local bestScore = -math.huge
+local function isValidSpot(cand, anc, aimPt, tgtModel, lc)
+	local gRay = RaycastParams.new()
+	gRay.FilterType = Enum.RaycastFilterType.Exclude
+	local gIgn = {}
+	if lc then
+		table.insert(gIgn, lc)
+	end
+	if tgtModel then
+		table.insert(gIgn, tgtModel)
+	end
+	gRay.FilterDescendantsInstances = gIgn
+	gRay.IgnoreWater = true
 
-	local yawSteps = 24
-	local distSteps = { midDist, rMinDist, rMaxDist, (rMinDist + midDist) * 0.5, (midDist + rMaxDist) * 0.5 }
-	local heightSteps = { rHeightOff, rHeightOff + 2.5, rHeightOff - 1.5 }
-
-	for _, hOff in ipairs(heightSteps) do
-		for _, d in ipairs(distSteps) do
-			for i = 0, yawSteps - 1 do
-				local ang = (i / yawSteps) * math.pi * 2
-				local radial = Vector3.new(math.cos(ang), 0, math.sin(ang))
-				local cand = anc.Position + radial * d + Vector3.new(0, hOff, 0)
-
-				local gRay = RaycastParams.new()
-				gRay.FilterType = Enum.RaycastFilterType.Exclude
-				local gIgn = {}
-				if lc then
-					table.insert(gIgn, lc)
-				end
-				if tgtModel then
-					table.insert(gIgn, tgtModel)
-				end
-				gRay.FilterDescendantsInstances = gIgn
-				gRay.IgnoreWater = true
-
-				local wallHit = workspace:Raycast(anc.Position + Vector3.new(0, 1, 0), cand - (anc.Position + Vector3.new(0, 1, 0)), gRay)
-				if not wallHit then
-					local losOk = isClearLine(cand, aimPt, tgtModel, lc)
-					if losOk then
-						local score = 100 - math.abs(d - midDist) * 2 - math.abs(hOff - rHeightOff) * 3
-						if score > bestScore then
-							bestScore = score
-							bestPos = cand
-						end
-					end
-				end
-			end
+	local orig = anc.Position + Vector3.new(0, 1, 0)
+	local delta = cand - orig
+	if delta.Magnitude > 0.05 then
+		if workspace:Raycast(orig, delta, gRay) then
+			return false
 		end
 	end
 
-	if bestPos then
-		return bestPos, CFrame.lookAt(bestPos, aimPt)
+	return isClearLine(cand, aimPt, tgtModel, lc)
+end
+
+local function gRangedThreatCf(th, tr, tgtModel, lc)
+	local anc = tr or th
+	local aimPt = (th and th.Position) or anc.Position
+	local now = tick()
+
+	if st.rCachedPos and st.rCachedTgt == tgtModel and (now - st.rLastRoll) < rJitterInterval then
+		if isValidSpot(st.rCachedPos, anc, aimPt, tgtModel, lc) then
+			return st.rCachedPos, CFrame.lookAt(st.rCachedPos, aimPt)
+		end
 	end
 
-	local fbPos = basePos + anc.CFrame.LookVector * -midDist
+	local valid = {}
+	for _ = 1, rSamples do
+		local ang = rng:NextNumber(0, math.pi * 2)
+		local dist = rng:NextNumber(rMinDist, rMaxDist)
+		local hOff = rHeightOff + rng:NextNumber(-1.5, 2.8)
+		local radial = Vector3.new(math.cos(ang), 0, math.sin(ang))
+		local cand = anc.Position + radial * dist + Vector3.new(0, hOff, 0)
+		if isValidSpot(cand, anc, aimPt, tgtModel, lc) then
+			table.insert(valid, cand)
+		end
+	end
+
+	if #valid > 0 then
+		local picked = valid[rng:NextInteger(1, #valid)]
+		st.rCachedPos = picked
+		st.rCachedTgt = tgtModel
+		st.rLastRoll = now
+		return picked, CFrame.lookAt(picked, aimPt)
+	end
+
+	local fbAng = rng:NextNumber(0, math.pi * 2)
+	local fbDist = rng:NextNumber(rMinDist, rMaxDist)
+	local fbPos = anc.Position + Vector3.new(math.cos(fbAng), 0, math.sin(fbAng)) * fbDist + Vector3.new(0, rHeightOff, 0)
+	st.rCachedPos = fbPos
+	st.rCachedTgt = tgtModel
+	st.rLastRoll = now
 	return fbPos, CFrame.lookAt(fbPos, aimPt)
 end
 
@@ -916,6 +933,8 @@ local function gCtx()
 	if not tgt then
 		st.kState = "idle"
 		st.kSaveCf = nil
+		st.rCachedPos = nil
+		st.rCachedTgt = nil
 		setSt("Status: Searching (" .. st.mode .. ")")
 		return nil
 	end
@@ -1080,6 +1099,8 @@ local function stopLoop()
 	end
 	st.kState = "idle"
 	st.kSaveCf = nil
+	st.rCachedPos = nil
+	st.rCachedTgt = nil
 	pcall(function()
 		rs:UnbindFromRenderStep("restore")
 	end)
