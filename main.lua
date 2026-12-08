@@ -1,0 +1,1302 @@
+repeat
+	task.wait()
+until game:IsLoaded()
+
+local plrs = game:GetService("Players")
+local rep = game:GetService("ReplicatedStorage")
+local rs = game:GetService("RunService")
+local lgt = game:GetService("Lighting")
+local cg = game:GetService("CoreGui")
+local dbs = game:GetService("Debris")
+local hs = game:GetService("HttpService")
+
+local lp = plrs.LocalPlayer
+local pgui = lp:WaitForChild("PlayerGui")
+
+local function wLoad()
+	while true do
+		local ls = pgui:FindFirstChild("LoadingScreen")
+		local bl = lgt:FindFirstChild("LoadingScreen")
+		local act = false
+
+		if ls and ls:IsA("ScreenGui") then
+			local mf = ls:FindFirstChild("MainFrame")
+			local mfAct = mf and mf:IsA("GuiObject") and mf.Active
+			if ls.Enabled or mfAct then
+				act = true
+			end
+		end
+
+		if bl and bl:IsA("BlurEffect") and bl.Enabled then
+			act = true
+		end
+
+		if not act then
+			break
+		end
+
+		task.wait(0.1)
+	end
+end
+
+wLoad()
+
+local mods = rep:WaitForChild("Modules")
+local rems = rep:WaitForChild("Remotes")
+
+local cons = require(mods:WaitForChild("CONSTANTS"))
+local elib = require(mods:WaitForChild("EnumLibrary"))
+local util = require(mods:WaitForChild("Utility"))
+local dlib = require(mods:WaitForChild("DuelLibrary"))
+
+local psc = lp:WaitForChild("PlayerScripts")
+local ctrls = psc:WaitForChild("Controllers")
+local fctrl = require(ctrls:WaitForChild("FighterController"))
+local mctrl = require(ctrls:WaitForChild("MatchmakingController"))
+
+local useRem = rems:WaitForChild("Replication"):WaitForChild("Fighter"):WaitForChild("UseItem")
+
+local cd = 0.00002
+local bmDur = 1.4
+local kBurstDur = 0.85
+local kPauseDur = 0.75
+local uiUrl = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/Library.lua"
+local cfgRoot = "Rudra Rivals Ragebot"
+local cfgDir = cfgRoot .. "/Configs"
+local cfgFile = cfgDir .. "/autoqueue_cfg.json"
+
+local st = {
+	on = false,
+	mode = "Humanoid",
+	csync = false,
+	aqOn = false,
+	aqSel = "1v1",
+	qOnceSel = "1v1",
+	aqRun = false,
+	conn = nil,
+	stLbl = nil,
+	mdLbl = nil,
+	aqLbl = nil,
+	rbTog = nil,
+	csTog = nil,
+	aqTog = nil,
+	kState = "idle",
+	kPhaseStart = 0,
+	kSaveCf = nil,
+	kSaveVel = nil,
+	kSaveRot = nil
+}
+
+local function setSt(t)
+	if st.stLbl then
+		pcall(function()
+			st.stLbl:SetText(t)
+		end)
+	end
+end
+
+local function setMd()
+	if st.mdLbl then
+		pcall(function()
+			st.mdLbl:SetText("Target Mode: " .. st.mode)
+		end)
+	end
+	if st.on then
+		setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. ")")
+	end
+end
+
+local function setAqSt(t)
+	if st.aqLbl then
+		pcall(function()
+			st.aqLbl:SetText(t)
+		end)
+	end
+end
+
+local function syncTog(tog, val)
+	if not tog then
+		return
+	end
+	pcall(function()
+		if typeof(tog.SetValue) == "function" then
+			tog:SetValue(val)
+		elseif typeof(tog.Set) == "function" then
+			tog:Set(val)
+		end
+	end)
+end
+
+local function hasFs()
+	return typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function"
+end
+
+local function ensDir()
+	if typeof(isfolder) == "function" and typeof(makefolder) == "function" then
+		if not isfolder(cfgRoot) then
+			pcall(makefolder, cfgRoot)
+		end
+		if not isfolder(cfgDir) then
+			pcall(makefolder, cfgDir)
+		end
+	end
+end
+
+local function svCfg()
+	if not hasFs() then
+		return
+	end
+	ensDir()
+	local ok, enc = pcall(function()
+		return hs:JSONEncode({
+			on = st.on,
+			mode = st.mode,
+			csync = st.csync,
+			aqSel = st.aqSel
+		})
+	end)
+	if ok and enc then
+		pcall(writefile, cfgFile, enc)
+	end
+end
+
+local function delCfg()
+	if hasFs() and isfile(cfgFile) and typeof(delfile) == "function" then
+		pcall(delfile, cfgFile)
+	end
+end
+
+local function gRoot(m)
+	if not m then
+		return nil
+	end
+	return m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart")
+end
+
+local function gHead(m)
+	if not m then
+		return nil
+	end
+	return m:FindFirstChild("Head") or gRoot(m)
+end
+
+local function gHum(m)
+	if not m or typeof(m) ~= "Instance" then
+		return nil
+	end
+	if m:IsA("Humanoid") then
+		return m
+	end
+	if m:IsA("Model") then
+		return m:FindFirstChildOfClass("Humanoid")
+	end
+	return nil
+end
+
+local function hasFf(m)
+	if not m or typeof(m) ~= "Instance" then
+		return false
+	end
+	if m:FindFirstChildOfClass("ForceField") then
+		return true
+	end
+	for _, d in ipairs(m:GetDescendants()) do
+		if d:IsA("ForceField") then
+			return true
+		end
+	end
+	return false
+end
+
+local function hasInv(f)
+	if not f then
+		return false
+	end
+	if f:Get("Invincibility") == true or f:Get("IsInvincible") == true then
+		return true
+	end
+	local ent = f.Entity
+	if ent and typeof(ent.Get) == "function" then
+		local ok1, v1 = pcall(ent.Get, ent, "Invincibility")
+		if ok1 and v1 == true then
+			return true
+		end
+		local ok2, v2 = pcall(ent.Get, ent, "IsInvincible")
+		if ok2 and v2 == true then
+			return true
+		end
+	end
+	return false
+end
+
+local function isProt(f, m)
+	return hasInv(f) or hasFf(m)
+end
+
+local function chkKnifeKatStr(s)
+	if type(s) ~= "string" then
+		return false
+	end
+	local l = string.lower(s)
+	return l:find("knife", 1, true) ~= nil or l:find("katana", 1, true) ~= nil
+end
+
+local function chkItmKnifeKat(itm)
+	if not itm then
+		return false
+	end
+	if typeof(itm) == "Instance" then
+		if chkKnifeKatStr(itm.Name) then
+			return true
+		end
+		for _, v in ipairs(itm:GetDescendants()) do
+			if chkKnifeKatStr(v.Name) then
+				return true
+			end
+		end
+		return false
+	end
+	if type(itm) == "table" then
+		if chkKnifeKatStr(itm.Name) or chkKnifeKatStr(itm._name) or chkKnifeKatStr(itm.ItemName) then
+			return true
+		end
+		local inf = itm.Info
+		if type(inf) == "table" then
+			if chkKnifeKatStr(inf.Name) or chkKnifeKatStr(inf.DisplayName) or chkKnifeKatStr(inf.Class) or chkKnifeKatStr(inf.Type) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function hasKnifeOrKat(f, m)
+	if f then
+		if chkItmKnifeKat(f.EquippedItem) then
+			return true
+		end
+		if type(f.Items) == "table" then
+			for _, itm in pairs(f.Items) do
+				if chkItmKnifeKat(itm) then
+					return true
+				end
+			end
+		end
+		local p = f.Player
+		if typeof(p) == "Instance" and p:IsA("Player") then
+			local bp = p:FindFirstChildOfClass("Backpack")
+			if bp then
+				for _, t in ipairs(bp:GetChildren()) do
+					if chkKnifeKatStr(t.Name) then
+						return true
+					end
+				end
+			end
+		end
+	end
+	if m and typeof(m) == "Instance" then
+		for _, d in ipairs(m:GetDescendants()) do
+			if (d:IsA("Tool") or d:IsA("BasePart") or d:IsA("Model")) and chkKnifeKatStr(d.Name) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function isHumOk(m, lc)
+	if not m or not (typeof(m) == "Instance") or not m:IsA("Model") then
+		return false
+	end
+	if lc and (m == lc or m:IsDescendantOf(lc) or lc:IsDescendantOf(m)) then
+		return false
+	end
+	local h = gHum(m)
+	if not h or h.Health <= 0 then
+		return false
+	end
+	local r = gRoot(m)
+	if not r or not r:IsDescendantOf(workspace) then
+		return false
+	end
+	return true
+end
+
+local function isEnm(f, lf)
+	if not f or f == lf or f.IsLocalPlayer then
+		return false
+	end
+	local p = f.Player
+	if not p or not p:IsA("Player") or p == lp then
+		return false
+	end
+	local lt = lf and lf:Get("TeamID")
+	local tt = f:Get("TeamID")
+	if lt ~= nil and tt ~= nil then
+		return tt ~= lt
+	end
+	return true
+end
+
+local function gTgt(lf)
+	local lc = lp.Character
+	local lr = gRoot(lc)
+	if not lr then
+		return nil
+	end
+
+	local lpPos = lr.Position
+	local bm = nil
+	local bf = nil
+	local bd = math.huge
+	local seen = {}
+
+	local function addM(m, f)
+		if not m or seen[m] then
+			return
+		end
+		seen[m] = true
+		if not isHumOk(m, lc) then
+			return
+		end
+		local r = gRoot(m)
+		if r then
+			local d = (r.Position - lpPos).Magnitude
+			if d < bd then
+				bd = d
+				bm = m
+				bf = f
+			end
+		end
+	end
+
+	if st.mode == "Enemy" then
+		for _, f in pairs(fctrl.Objects or {}) do
+			if isEnm(f, lf) then
+				local m = (f.Entity and f.Entity.Model) or (f.Player and f.Player.Character)
+				addM(m, f)
+			end
+		end
+	else
+		for _, o in ipairs(workspace:GetDescendants()) do
+			if o:IsA("Humanoid") and o.Health > 0 then
+				local par = o.Parent
+				if par and par:IsA("Model") then
+					addM(par, nil)
+				end
+			end
+		end
+		for _, f in pairs(fctrl.Objects or {}) do
+			if f ~= lf and not f.IsLocalPlayer then
+				local m = (f.Entity and f.Entity.Model) or (f.Player and f.Player.Character)
+				addM(m, f)
+			end
+		end
+	end
+
+	if bm then
+		return {
+			Model = bm,
+			Fighter = bf
+		}
+	end
+
+	return nil
+end
+
+local function isMel(eq)
+	if not eq then
+		return false
+	end
+	local inf = eq.Info
+	local ic = inf and inf.Class
+	local it = inf and inf.Type
+	return ic == "Melee" or it == "Melee" or (typeof(eq.StartShooting) ~= "function" and typeof(eq.Swing) == "function")
+end
+
+local function gEq(lf)
+	if not lf then
+		return nil
+	end
+	local eq = lf.EquippedItem
+	if not eq or eq._destroyed then
+		return nil
+	end
+	if eq.IsEquipped == false then
+		return nil
+	end
+	local inf = eq.Info
+	local ic = inf and inf.Class
+	local it = inf and inf.Type
+	local mel = isMel(eq)
+	local wpn = (typeof(eq.StartShooting) == "function") or (ic ~= nil and ic ~= "Melee" and ic ~= "Utility" and ic ~= "Consumable")
+	if wpn or mel then
+		return eq
+	end
+	return nil
+end
+
+local function hasAnyWpn()
+	local lf = fctrl.LocalFighter or fctrl:GetFighter(lp)
+	if lf and gEq(lf) then
+		return true
+	end
+	if lf and type(lf.Items) == "table" then
+		for _, itm in pairs(lf.Items) do
+			if itm and not itm._destroyed and (isMel(itm) or typeof(itm.StartShooting) == "function") then
+				return true
+			end
+		end
+	end
+	local bp = lp:FindFirstChildOfClass("Backpack")
+	if bp and #bp:GetChildren() > 0 then
+		return true
+	end
+	local lc = lp.Character
+	if lc and lc:FindFirstChildOfClass("Tool") then
+		return true
+	end
+	return false
+end
+
+local function gTpCf(eq, th, tr)
+	local anc = tr or th
+	if isMel(eq) then
+		local bPos = anc.Position - anc.CFrame.LookVector * 3.5
+		local aPt = th and th.Position or anc.Position
+		return bPos, CFrame.lookAt(bPos, aPt)
+	end
+
+	local aPos = th.Position + Vector3.new(0, 4.5, 0)
+	return aPos, CFrame.lookAt(aPos, th.Position)
+end
+
+local function hasAmmo(eq)
+	if not eq then
+		return false
+	end
+	if typeof(eq.StartShooting) ~= "function" then
+		return true
+	end
+	local am = eq:Get("Ammo")
+	local infA = eq.ClientFighter and eq.ClientFighter:Get("InfiniteAmmo") == true
+	if infA or am == math.huge then
+		return true
+	end
+	if type(am) == "number" then
+		return am > 0
+	end
+	return true
+end
+
+local function gWpnPos(eq, fbPos)
+	if eq and eq.ViewModel and typeof(eq.ViewModel.GetMuzzlePosition) == "function" then
+		local ok, mp = pcall(eq.ViewModel.GetMuzzlePosition, eq.ViewModel)
+		if ok and typeof(mp) == "Vector3" then
+			return mp
+		end
+	end
+	local lc = lp.Character
+	local lh = lc and (lc:FindFirstChild("Head") or gRoot(lc))
+	return (lh and lh.Position) or fbPos
+end
+
+local function mkSeq(a, b)
+	return NumberSequence.new({
+		NumberSequenceKeypoint.new(0, a),
+		NumberSequenceKeypoint.new(0.5, (a + b) * 0.5),
+		NumberSequenceKeypoint.new(1, b)
+	})
+end
+
+local function spBm(a0, a1, c0, c1, w0, w1, baseAlpha, emiss, dur, shrink)
+	local bm = Instance.new("Beam")
+	bm.Attachment0 = a0
+	bm.Attachment1 = a1
+	bm.Color = ColorSequence.new(c0, c1)
+	bm.Width0 = w0
+	bm.Width1 = w1
+	bm.FaceCamera = true
+	bm.LightEmission = emiss
+	bm.LightInfluence = 0
+	bm.Texture = "rbxassetid://446111271"
+	bm.TextureMode = Enum.TextureMode.Stretch
+	bm.TextureSpeed = 0
+	bm.Transparency = mkSeq(baseAlpha, math.clamp(baseAlpha + 0.25, 0, 1))
+	bm.Parent = a0.Parent
+
+	task.spawn(function()
+		local elapsed = 0
+		while elapsed < dur and bm.Parent do
+			local prog = math.clamp(elapsed / dur, 0, 1)
+			local fade = 1 - (1 - prog) ^ 3
+			local aStart = math.clamp(baseAlpha + (1 - baseAlpha) * fade, 0, 1)
+			local aEnd = math.clamp(aStart + 0.22 * (1 - prog * 0.6), 0, 1)
+			bm.Transparency = mkSeq(aStart, aEnd)
+			if shrink then
+				local scale = math.max(0.05, 1 - (prog ^ 1.5) * 0.65)
+				bm.Width0 = w0 * scale
+				bm.Width1 = w1 * scale
+			end
+			local dt = rs.RenderStepped:Wait()
+			elapsed = elapsed + dt
+		end
+		if bm and bm.Parent then
+			bm:Destroy()
+		end
+	end)
+
+	return bm
+end
+
+local function spCsBms(eq, origPos, hitPos)
+	local mPos = gWpnPos(eq, origPos)
+	local dist = (hitPos - mPos).Magnitude
+	if dist < 0.05 then
+		return
+	end
+
+	local a0Part = Instance.new("Part")
+	a0Part.Anchored = true
+	a0Part.CanCollide = false
+	a0Part.CanTouch = false
+	a0Part.CanQuery = false
+	a0Part.Transparency = 1
+	a0Part.Size = Vector3.new(0.05, 0.05, 0.05)
+	a0Part.CFrame = CFrame.new(mPos)
+	a0Part.Parent = workspace
+
+	local a1Part = Instance.new("Part")
+	a1Part.Anchored = true
+	a1Part.CanCollide = false
+	a1Part.CanTouch = false
+	a1Part.CanQuery = false
+	a1Part.Transparency = 1
+	a1Part.Size = Vector3.new(0.05, 0.05, 0.05)
+	a1Part.CFrame = CFrame.new(hitPos)
+	a1Part.Parent = workspace
+
+	local att0 = Instance.new("Attachment")
+	att0.Parent = a0Part
+
+	local att1 = Instance.new("Attachment")
+	att1.Parent = a1Part
+
+	spBm(att0, att1, Color3.fromRGB(6, 8, 14), Color3.fromRGB(12, 16, 28), 0.26, 0.14, 0.12, 0, bmDur, true)
+	spBm(att0, att1, Color3.fromRGB(0, 155, 255), Color3.fromRGB(80, 220, 255), 0.12, 0.06, 0.04, 0.95, bmDur, true)
+	spBm(att0, att1, Color3.fromRGB(175, 240, 255), Color3.fromRGB(230, 252, 255), 0.04, 0.02, 0.02, 1, bmDur * 0.75, true)
+
+	dbs:AddItem(a0Part, bmDur + 0.1)
+	dbs:AddItem(a1Part, bmDur + 0.1)
+end
+
+local function bCam(lf, tm, offCf, rawCf, ovOrig)
+	local hd = gHead(tm)
+	local rt = gRoot(tm)
+	local aPos = hd and hd.Position or (rt and rt.Position)
+	if not aPos then
+		return nil
+	end
+
+	local lc = lp.Character
+	local lh = lc and (lc:FindFirstChild("Head") or gRoot(lc))
+	local oPos = ovOrig or (lh and lh.Position) or (workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position) or aPos
+
+	local lCf = CFrame.lookAt(oPos, aPos)
+	if offCf then
+		lCf = lCf * offCf
+	end
+
+	local oCf = CFrame.new(oPos) * lCf.Rotation
+
+	local wl = {}
+	if lf and typeof(lf.GetRaycastWhitelist) == "function" then
+		local ok, w = pcall(lf.GetRaycastWhitelist, lf, true)
+		if ok and type(w) == "table" then
+			wl = w
+		end
+	end
+	if hd and not table.find(wl, hd) then
+		table.insert(wl, hd)
+	end
+	if rt and not table.find(wl, rt) then
+		table.insert(wl, rt)
+	end
+
+	local maxD = cons.MAX_RAYCAST_DISTANCE or 1000
+	local ray = util:Raycast(oPos, oPos + lCf.LookVector * maxD, maxD, wl, Enum.RaycastFilterType.Include)
+
+	local hInst = (ray and ray.Instance) or hd or rt
+	local hPos = (ray and ray.Instance and ray.Position) or aPos
+	local rCf = hInst.CFrame:ToObjectSpace(CFrame.new(hPos))
+
+	local dat = {
+		[utf8.char(0)] = oCf,
+		[utf8.char(1)] = lCf
+	}
+
+	if hInst then
+		dat[utf8.char(2)] = hInst
+		dat[utf8.char(3)] = rCf
+	end
+
+	if not rawCf then
+		for _, k in ipairs({ utf8.char(0), utf8.char(1), utf8.char(3) }) do
+			if dat[k] then
+				dat[k] = util:EncodeCFrame(dat[k])
+			end
+		end
+	end
+
+	return dat, ray, oPos, hPos
+end
+
+local function setFastCd(eq)
+	if not eq then
+		return
+	end
+	eq._shoot_cooldown = tick() + cd
+	eq._shoot_cooldown_no_ammo = 0
+	eq._reload_cooldown = 0
+	eq._reload_cancel_cooldown = 0
+	eq._is_revolver_quick_shooting = nil
+	eq._is_input_queueing = false
+	if eq.Info then
+		eq.Info.ShootCooldown = cd
+		eq.Info.BurstCooldown = cd
+		eq.Info.QuickShotCooldown = cd
+	end
+end
+
+local function wVis(eq, fn)
+	if not eq then
+		return fn()
+	end
+	local vm = eq.ViewModel
+	local oMuz = vm and vm.MuzzleFlash
+	local oTrac = eq._Tracers
+	local oLTrac = eq._LocalTracers
+	local oProj = eq._ProjectileEffect
+	local oImp = eq._TryImpactMarkers
+	local oRec = eq._Recoil
+	local oSnd = eq.CreateSound
+	local oPlayAnim = vm and vm.PlayAnimation
+	local oInfoTrac = eq.Info and eq.Info.DisableTracerEffects
+
+	if vm then
+		vm.MuzzleFlash = function() end
+		if oPlayAnim then
+			vm.PlayAnimation = function(self, animName, ...)
+				if type(animName) == "string" and (animName:find("Shoot") or animName:find("QuickShot")) then
+					return
+				end
+				return oPlayAnim(self, animName, ...)
+			end
+		end
+	end
+	eq._Tracers = function() end
+	eq._LocalTracers = function() end
+	eq._ProjectileEffect = function() end
+	eq._TryImpactMarkers = function() end
+	eq._Recoil = function() end
+	eq.CreateSound = function() end
+	if eq.Info then
+		eq.Info.DisableTracerEffects = true
+	end
+
+	local ok, r1, r2, r3 = pcall(fn)
+
+	if vm then
+		vm.MuzzleFlash = oMuz
+		if oPlayAnim then
+			vm.PlayAnimation = oPlayAnim
+		end
+	end
+	eq._Tracers = oTrac
+	eq._LocalTracers = oLTrac
+	eq._ProjectileEffect = oProj
+	eq._TryImpactMarkers = oImp
+	eq._Recoil = oRec
+	eq.CreateSound = oSnd
+	if eq.Info then
+		eq.Info.DisableTracerEffects = oInfoTrac
+	end
+
+	if not ok then
+		error(r1)
+	end
+	return r1, r2, r3
+end
+
+local function fireTgt(lf, eq, tm, ovOrig, csBm)
+	if not eq or not hasAmmo(eq) then
+		return
+	end
+
+	eq.IsEquipped = true
+	eq._destroyed = false
+	setFastCd(eq)
+
+	local origCam = lf.GetCameraData
+	lf.GetCameraData = function(_, wl, offCf, rawCf)
+		local d = bCam(lf, tm, offCf, rawCf, ovOrig)
+		if d then
+			return d
+		end
+		return origCam(lf, wl, offCf, rawCf)
+	end
+
+	local enc, _, oPos, hPos = bCam(lf, tm, nil, false, ovOrig)
+	if not enc then
+		lf.GetCameraData = origCam
+		return
+	end
+
+	if csBm and oPos and hPos then
+		spCsBms(eq, oPos, hPos)
+	end
+
+	wVis(eq, function()
+		local hnd = false
+		if typeof(eq.Input) == "function" then
+			local ok, didF = pcall(function()
+				return eq:Input("StartShooting", false, false)
+			end)
+			if ok and didF then
+				hnd = true
+			end
+		end
+
+		if not hnd then
+			if typeof(eq.StartShooting) == "function" then
+				pcall(eq.StartShooting, eq, false, false)
+			end
+			local oid = eq:Get("ObjectID")
+			if oid then
+				local act = eq:ToEnum("StartShooting") or elib:ToEnum("StartShooting")
+				useRem:FireServer(oid, act, enc, true, false)
+			end
+		end
+	end)
+
+	lf.GetCameraData = origCam
+	setFastCd(eq)
+end
+
+local function spShot(lf, eq, tm, ovOrig, csBm)
+	task.spawn(function()
+		pcall(function()
+			fireTgt(lf, eq, tm, ovOrig, csBm)
+		end)
+	end)
+end
+
+local function gCtx()
+	if not st.on then
+		return nil
+	end
+
+	local lf = fctrl.LocalFighter or fctrl:GetFighter(lp)
+	if not lf then
+		setSt("Status: Waiting for fighter")
+		return nil
+	end
+
+	local eq = gEq(lf)
+	if not eq then
+		setSt("Status: Equip weapon or melee")
+		return nil
+	end
+
+	if not hasAmmo(eq) then
+		setSt("Status: Reloading...")
+		return nil
+	end
+
+	local lc = lp.Character or lp.CharacterAdded:Wait()
+	local hum = lc and lc:FindFirstChildOfClass("Humanoid")
+	local lr = gRoot(lc)
+	if not lr or not hum or hum.Health <= 0 then
+		setSt("Status: Waiting for character")
+		return nil
+	end
+
+	local tgt = gTgt(lf)
+	if not tgt then
+		st.kState = "idle"
+		st.kSaveCf = nil
+		setSt("Status: Searching (" .. st.mode .. ")")
+		return nil
+	end
+
+	if st.mode == "Enemy" and isProt(tgt.Fighter, tgt.Model) then
+		setSt("Status: Waiting (ForceField)")
+		return nil
+	end
+
+	local th = gHead(tgt.Model)
+	local tr = gRoot(tgt.Model)
+	if not th or not tr then
+		return nil
+	end
+
+	return {
+		lf = lf,
+		eq = eq,
+		lc = lc,
+		hum = hum,
+		lr = lr,
+		tgt = tgt,
+		th = th,
+		tr = tr
+	}
+end
+
+local function updKnifeCycle(c, isCsync)
+	local now = tick()
+	if st.kState == "idle" or not st.kSaveCf then
+		st.kState = "burst"
+		st.kPhaseStart = now
+		st.kSaveCf = c.lr.CFrame
+		st.kSaveVel = c.lr.AssemblyLinearVelocity
+		st.kSaveRot = c.lr.AssemblyAngularVelocity
+	elseif st.kState == "burst" then
+		if now - st.kPhaseStart >= kBurstDur then
+			st.kState = "pause"
+			st.kPhaseStart = now
+			if c.lr and c.lr.Parent then
+				c.lr.CFrame = st.kSaveCf
+				c.lr.AssemblyLinearVelocity = st.kSaveVel or Vector3.zero
+				c.lr.AssemblyAngularVelocity = st.kSaveRot or Vector3.zero
+			end
+			if not isCsync and workspace.CurrentCamera then
+				workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
+			end
+		end
+	elseif st.kState == "pause" then
+		if now - st.kPhaseStart >= kPauseDur then
+			st.kState = "burst"
+			st.kPhaseStart = now
+			st.kSaveCf = c.lr.CFrame
+			st.kSaveVel = c.lr.AssemblyLinearVelocity
+			st.kSaveRot = c.lr.AssemblyAngularVelocity
+		end
+	end
+
+	if st.kState == "pause" then
+		if c.lr and c.lr.Parent and st.kSaveCf then
+			c.lr.CFrame = st.kSaveCf
+			c.lr.AssemblyLinearVelocity = st.kSaveVel or Vector3.zero
+			c.lr.AssemblyAngularVelocity = st.kSaveRot or Vector3.zero
+		end
+		setSt("Status: Knife/Katana Pause (" .. st.mode .. (isCsync and " | Csync" or "") .. ")")
+		return false
+	end
+
+	return true
+end
+
+local function stepNorm()
+	local c = gCtx()
+	if not c then
+		return
+	end
+
+	local hasK = hasKnifeOrKat(c.tgt.Fighter, c.tgt.Model)
+	if hasK then
+		if not updKnifeCycle(c, false) then
+			return
+		end
+	else
+		st.kState = "idle"
+		st.kSaveCf = nil
+	end
+
+	setSt("Status: Locking (" .. st.mode .. (hasK and " | Knife/Katana" or "") .. ")")
+
+	local tpPos, tpCf = gTpCf(c.eq, c.th, c.tr)
+
+	c.lr.AssemblyLinearVelocity = Vector3.zero
+	c.lr.AssemblyAngularVelocity = Vector3.zero
+	c.lr.CFrame = tpCf
+
+	if workspace.CurrentCamera then
+		workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
+		workspace.CurrentCamera.CFrame = CFrame.lookAt(tpPos, c.th.Position)
+	end
+
+	fireTgt(c.lf, c.eq, c.tgt.Model, tpPos, false)
+end
+
+local function stepCs()
+	local c = gCtx()
+	if not c then
+		return
+	end
+
+	local hasK = hasKnifeOrKat(c.tgt.Fighter, c.tgt.Model)
+	if hasK then
+		if not updKnifeCycle(c, true) then
+			return
+		end
+	else
+		st.kState = "idle"
+		st.kSaveCf = nil
+	end
+
+	setSt("Status: Csync (" .. st.mode .. (hasK and " | Knife/Katana" or "") .. ")")
+
+	local currentCFrame = c.lr.CFrame
+	local oldCFrame = currentCFrame
+	local currentVel = c.lr.AssemblyLinearVelocity
+	local currentRotVel = c.lr.AssemblyAngularVelocity
+
+	local tpPos, nCf = gTpCf(c.eq, c.th, c.tr)
+
+	c.lr.CFrame = nCf
+
+	pcall(function()
+		rs:UnbindFromRenderStep("restore")
+	end)
+
+	rs:BindToRenderStep("restore", 101, function()
+		if c.lr and c.lr.Parent then
+			c.lr.CFrame = oldCFrame
+			c.lr.AssemblyLinearVelocity = currentVel
+			c.lr.AssemblyAngularVelocity = currentRotVel
+		end
+		rs:UnbindFromRenderStep("restore")
+	end)
+
+	spShot(c.lf, c.eq, c.tgt.Model, tpPos, true)
+end
+
+local function stepLoop()
+	if not st.on then
+		return
+	end
+	if st.csync then
+		stepCs()
+	else
+		stepNorm()
+	end
+end
+
+local function stopLoop()
+	if st.conn then
+		st.conn:Disconnect()
+		st.conn = nil
+	end
+	st.kState = "idle"
+	st.kSaveCf = nil
+	pcall(function()
+		rs:UnbindFromRenderStep("restore")
+	end)
+	if workspace.CurrentCamera then
+		workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
+	end
+end
+
+local function setEn(v)
+	st.on = v
+	syncTog(st.rbTog, v)
+
+	if v then
+		setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. ")")
+		if not st.conn then
+			st.conn = rs.Heartbeat:Connect(stepLoop)
+		end
+	else
+		stopLoop()
+		setSt("Status: Idle")
+	end
+end
+
+local function setCsEn(v)
+	st.csync = v
+	syncTog(st.csTog, v)
+	if st.on then
+		if not v then
+			pcall(function()
+				rs:UnbindFromRenderStep("restore")
+			end)
+		end
+		setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. ")")
+	end
+end
+
+local function gQOpts()
+	local opts = {}
+	local seen = {}
+	for _, qn in ipairs(dlib.MatchmakingQueueOrder or {}) do
+		local qd = dlib.MatchmakingQueues and dlib.MatchmakingQueues[qn]
+		local dn = (qd and qd.DisplayName) or qn
+		local low = string.lower(tostring(dn) .. " " .. tostring(qn))
+		if not low:find("free for all") and not low:find("freeforall") and not low:find("deathmatch") and not low:find("team death") then
+			if not seen[dn] then
+				seen[dn] = true
+				table.insert(opts, dn)
+			end
+		end
+	end
+	if #opts == 0 then
+		return { "1v1", "2v2", "3v3", "4v4", "5v5", "Ranked 1v1", "Ranked 2v2", "Ranked 3v3" }
+	end
+	return opts
+end
+
+local function resQName(sel)
+	if dlib.MatchmakingQueueDisplayNameToQueueName and dlib.MatchmakingQueueDisplayNameToQueueName[sel] then
+		return dlib.MatchmakingQueueDisplayNameToQueueName[sel]
+	end
+	if dlib.MatchmakingQueues and dlib.MatchmakingQueues[sel] then
+		return sel
+	end
+	for qn, qd in pairs(dlib.MatchmakingQueues or {}) do
+		if qd.DisplayName == sel then
+			return qn
+		end
+	end
+	return sel
+end
+
+local function doQOnce(sel)
+	local qn = resQName(sel)
+	setAqSt("Queue: Joining " .. tostring(sel) .. "...")
+	task.spawn(function()
+		local ok, res = pcall(function()
+			return mctrl:QueueInto(qn)
+		end)
+		if ok then
+			setAqSt("Queue: Sent (" .. tostring(sel) .. ")")
+		else
+			setAqSt("Queue Error: " .. tostring(res))
+		end
+	end)
+end
+
+local function runAqLoop()
+	if st.aqRun then
+		return
+	end
+	st.aqRun = true
+	svCfg()
+
+	task.spawn(function()
+		while st.aqOn do
+			local qn = resQName(st.aqSel)
+			setAqSt("AutoQueue: Joining " .. tostring(st.aqSel) .. "...")
+			pcall(function()
+				mctrl:QueueInto(qn)
+			end)
+
+			setAqSt("AutoQueue: Waiting for weapon...")
+			while st.aqOn and not hasAnyWpn() do
+				task.wait(0.25)
+			end
+			if not st.aqOn then
+				break
+			end
+
+			setAqSt("AutoQueue: Weapon active (waiting for match end)...")
+			while st.aqOn and hasAnyWpn() do
+				task.wait(0.25)
+			end
+			if not st.aqOn then
+				break
+			end
+
+			setAqSt("AutoQueue: Match ended, re-queuing...")
+			task.wait(0.35)
+		end
+
+		st.aqRun = false
+		if not st.aqOn then
+			setAqSt("AutoQueue: Idle")
+		end
+	end)
+end
+
+local function setAqEn(v)
+	st.aqOn = v
+	syncTog(st.aqTog, v)
+	if v then
+		svCfg()
+		runAqLoop()
+	else
+		delCfg()
+		setAqSt("AutoQueue: Idle (Config deleted)")
+	end
+end
+
+local function ldCfg()
+	if not hasFs() or not isfile(cfgFile) then
+		return
+	end
+	local ok, raw = pcall(readfile, cfgFile)
+	if not ok or type(raw) ~= "string" then
+		return
+	end
+	local okDec, dat = pcall(function()
+		return hs:JSONDecode(raw)
+	end)
+	if not okDec or type(dat) ~= "table" then
+		return
+	end
+
+	if type(dat.aqSel) == "string" then
+		st.aqSel = dat.aqSel
+	end
+	if type(dat.mode) == "string" then
+		st.mode = dat.mode
+		setMd()
+	end
+	if type(dat.csync) == "boolean" then
+		setCsEn(dat.csync)
+	end
+	if dat.on == true then
+		setEn(true)
+	end
+
+	setAqEn(true)
+end
+
+local function ldUi()
+	local ok, src = pcall(function()
+		return game:HttpGet(uiUrl)
+	end)
+	if not ok or type(src) ~= "string" or #src == 0 then
+		return nil
+	end
+	local fn, err = loadstring(src)
+	if not fn then
+		warn("Failed to load Obsidian UI:", err)
+		return nil
+	end
+	local okRun, lib = pcall(fn)
+	if not okRun then
+		warn("Failed to run Obsidian UI:", lib)
+		return nil
+	end
+	return lib
+end
+
+local function initUi()
+	local lib = ldUi()
+	if not lib then
+		warn("Obsidian UI library could not be loaded.")
+		return
+	end
+
+	local win = lib:CreateWindow({
+		Title = "Rudra's Ragebot",
+		Footer = "RIVALS",
+		Center = true,
+		AutoShow = true
+	})
+
+	local rageTab = win:AddTab("Rage")
+	local box = rageTab:AddLeftGroupbox("Ragebot")
+
+	st.rbTog = box:AddToggle("RagebotEnabled", {
+		Text = "Ragebot",
+		Default = false,
+		Callback = function(v)
+			setEn(v)
+			if st.aqOn then
+				svCfg()
+			end
+		end
+	})
+
+	st.csTog = box:AddToggle("CsyncEnabled", {
+		Text = "Csync",
+		Default = false,
+		Callback = function(v)
+			setCsEn(v)
+			if st.aqOn then
+				svCfg()
+			end
+		end
+	})
+
+	box:AddButton({
+		Text = "Humanoid",
+		Func = function()
+			st.mode = "Humanoid"
+			setMd()
+			if st.aqOn then
+				svCfg()
+			end
+		end
+	})
+
+	box:AddButton({
+		Text = "Enemy Only",
+		Func = function()
+			st.mode = "Enemy"
+			setMd()
+			if st.aqOn then
+				svCfg()
+			end
+		end
+	})
+
+	st.mdLbl = box:AddLabel("Target Mode: Humanoid")
+	st.stLbl = box:AddLabel("Status: Idle")
+
+	local aqTab = win:AddTab("Auto Queue")
+	local aqBox = aqTab:AddLeftGroupbox("Auto Queue")
+	local qOpts = gQOpts()
+	if not table.find(qOpts, st.aqSel) and #qOpts > 0 then
+		st.aqSel = qOpts[1]
+	end
+	if not table.find(qOpts, st.qOnceSel) and #qOpts > 0 then
+		st.qOnceSel = qOpts[1]
+	end
+
+	aqBox:AddLabel("Put this script in your executor's autoexec folder so Auto Queue can re-run after matches/teleports.")
+
+	aqBox:AddDropdown("AutoQueueMode", {
+		Text = "Auto Queue Mode",
+		Values = qOpts,
+		Default = st.aqSel,
+		Callback = function(v)
+			if type(v) == "string" and #v > 0 then
+				st.aqSel = v
+				if st.aqOn then
+					svCfg()
+				end
+			end
+		end
+	})
+
+	st.aqTog = aqBox:AddToggle("AutoQueueEnabled", {
+		Text = "Auto Queue",
+		Default = false,
+		Callback = function(v)
+			setAqEn(v)
+		end
+	})
+
+	aqBox:AddDropdown("QueueOnceMode", {
+		Text = "Queue Once",
+		Values = qOpts,
+		Default = st.qOnceSel,
+		Callback = function(v)
+			if type(v) == "string" and #v > 0 then
+				st.qOnceSel = v
+				doQOnce(v)
+			end
+		end
+	})
+
+	st.aqLbl = aqBox:AddLabel("AutoQueue: Idle")
+
+	ldCfg()
+end
+
+initUi()
+
+print("Rudra's RIVALS Ragebot Loaded!")
+warn("Rudra's RIVALS Ragebot Loaded!")
