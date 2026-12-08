@@ -60,6 +60,9 @@ local cd = 0.00002
 local bmDur = 1.4
 local kBurstDur = 0.85
 local kPauseDur = 0.75
+local rMinDist = 11
+local rMaxDist = 18
+local rHeightOff = 3.5
 local uiUrl = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/Library.lua"
 local cfgRoot = "Rudra Rivals Ragebot"
 local cfgDir = cfgRoot .. "/Configs"
@@ -466,12 +469,93 @@ local function hasAnyWpn()
 	return false
 end
 
-local function gTpCf(eq, th, tr)
+local function isClearLine(fromPos, toPos, tgtModel, lc)
+	local dir = toPos - fromPos
+	local dist = dir.Magnitude
+	if dist < 0.05 then
+		return true
+	end
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ign = {}
+	if lc then
+		table.insert(ign, lc)
+	end
+	if tgtModel then
+		table.insert(ign, tgtModel)
+	end
+	params.FilterDescendantsInstances = ign
+	params.IgnoreWater = true
+
+	local res = workspace:Raycast(fromPos, dir.Unit * dist, params)
+	return res == nil
+end
+
+local function gRangedThreatCf(th, tr, tgtModel, lc)
+	local anc = tr or th
+	local aimPt = (th and th.Position) or anc.Position
+	local basePos = anc.Position + Vector3.new(0, rHeightOff, 0)
+	local midDist = (rMinDist + rMaxDist) * 0.5
+	local bestPos = nil
+	local bestScore = -math.huge
+
+	local yawSteps = 24
+	local distSteps = { midDist, rMinDist, rMaxDist, (rMinDist + midDist) * 0.5, (midDist + rMaxDist) * 0.5 }
+	local heightSteps = { rHeightOff, rHeightOff + 2.5, rHeightOff - 1.5 }
+
+	for _, hOff in ipairs(heightSteps) do
+		for _, d in ipairs(distSteps) do
+			for i = 0, yawSteps - 1 do
+				local ang = (i / yawSteps) * math.pi * 2
+				local radial = Vector3.new(math.cos(ang), 0, math.sin(ang))
+				local cand = anc.Position + radial * d + Vector3.new(0, hOff, 0)
+
+				local gRay = RaycastParams.new()
+				gRay.FilterType = Enum.RaycastFilterType.Exclude
+				local gIgn = {}
+				if lc then
+					table.insert(gIgn, lc)
+				end
+				if tgtModel then
+					table.insert(gIgn, tgtModel)
+				end
+				gRay.FilterDescendantsInstances = gIgn
+				gRay.IgnoreWater = true
+
+				local wallHit = workspace:Raycast(anc.Position + Vector3.new(0, 1, 0), cand - (anc.Position + Vector3.new(0, 1, 0)), gRay)
+				if not wallHit then
+					local losOk = isClearLine(cand, aimPt, tgtModel, lc)
+					if losOk then
+						local score = 100 - math.abs(d - midDist) * 2 - math.abs(hOff - rHeightOff) * 3
+						if score > bestScore then
+							bestScore = score
+							bestPos = cand
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if bestPos then
+		return bestPos, CFrame.lookAt(bestPos, aimPt)
+	end
+
+	local fbPos = basePos + anc.CFrame.LookVector * -midDist
+	return fbPos, CFrame.lookAt(fbPos, aimPt)
+end
+
+local function gTpCf(eq, th, tr, isThreat, tgtModel, lc)
 	local anc = tr or th
 	if isMel(eq) then
 		local bPos = anc.Position - anc.CFrame.LookVector * 3.5
 		local aPt = th and th.Position or anc.Position
 		return bPos, CFrame.lookAt(bPos, aPt)
+	end
+
+	if isThreat then
+		return gRangedThreatCf(th, tr, tgtModel, lc)
 	end
 
 	local aPos = th.Position + Vector3.new(0, 4.5, 0)
@@ -921,7 +1005,7 @@ local function stepNorm()
 
 	setSt("Status: Locking (" .. st.mode .. (hasT and " | Threat" or "") .. ")")
 
-	local tpPos, tpCf = gTpCf(c.eq, c.th, c.tr)
+	local tpPos, tpCf = gTpCf(c.eq, c.th, c.tr, hasT, c.tgt.Model, c.lc)
 
 	c.lr.AssemblyLinearVelocity = Vector3.zero
 	c.lr.AssemblyAngularVelocity = Vector3.zero
@@ -958,7 +1042,7 @@ local function stepCs()
 	local currentVel = c.lr.AssemblyLinearVelocity
 	local currentRotVel = c.lr.AssemblyAngularVelocity
 
-	local tpPos, nCf = gTpCf(c.eq, c.th, c.tr)
+	local tpPos, nCf = gTpCf(c.eq, c.th, c.tr, hasT, c.tgt.Model, c.lc)
 
 	c.lr.CFrame = nCf
 
@@ -1221,6 +1305,14 @@ local function initUi()
 		Default = false,
 		Callback = function(v)
 			setCsEn(v)
+			if st.on then
+				if not v then
+					pcall(function()
+						rs:UnbindFromRenderStep("restore")
+					end)
+				end
+				setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. ")")
+			end
 			if st.aqOn then
 				svCfg()
 			end
