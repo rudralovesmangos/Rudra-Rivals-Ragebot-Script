@@ -233,36 +233,43 @@ local function isProt(f, m)
 	return hasInv(f) or hasFf(m)
 end
 
-local function chkKnifeKatStr(s)
+local threatKw = { "knife", "katana", "shotgun", "shorty", "chainsaw" }
+
+local function chkThreatStr(s)
 	if type(s) ~= "string" then
 		return false
 	end
 	local l = string.lower(s)
-	return l:find("knife", 1, true) ~= nil or l:find("katana", 1, true) ~= nil
+	for _, kw in ipairs(threatKw) do
+		if l:find(kw, 1, true) ~= nil then
+			return true
+		end
+	end
+	return false
 end
 
-local function chkItmKnifeKat(itm)
+local function chkItmThreat(itm)
 	if not itm then
 		return false
 	end
 	if typeof(itm) == "Instance" then
-		if chkKnifeKatStr(itm.Name) then
+		if chkThreatStr(itm.Name) then
 			return true
 		end
 		for _, v in ipairs(itm:GetDescendants()) do
-			if chkKnifeKatStr(v.Name) then
+			if chkThreatStr(v.Name) then
 				return true
 			end
 		end
 		return false
 	end
 	if type(itm) == "table" then
-		if chkKnifeKatStr(itm.Name) or chkKnifeKatStr(itm._name) or chkKnifeKatStr(itm.ItemName) then
+		if chkThreatStr(itm.Name) or chkThreatStr(itm._name) or chkThreatStr(itm.ItemName) then
 			return true
 		end
 		local inf = itm.Info
 		if type(inf) == "table" then
-			if chkKnifeKatStr(inf.Name) or chkKnifeKatStr(inf.DisplayName) or chkKnifeKatStr(inf.Class) or chkKnifeKatStr(inf.Type) then
+			if chkThreatStr(inf.Name) or chkThreatStr(inf.DisplayName) or chkThreatStr(inf.Class) or chkThreatStr(inf.Type) then
 				return true
 			end
 		end
@@ -270,14 +277,14 @@ local function chkItmKnifeKat(itm)
 	return false
 end
 
-local function hasKnifeOrKat(f, m)
+local function hasThreatWpn(f, m)
 	if f then
-		if chkItmKnifeKat(f.EquippedItem) then
+		if chkItmThreat(f.EquippedItem) then
 			return true
 		end
 		if type(f.Items) == "table" then
 			for _, itm in pairs(f.Items) do
-				if chkItmKnifeKat(itm) then
+				if chkItmThreat(itm) then
 					return true
 				end
 			end
@@ -287,7 +294,7 @@ local function hasKnifeOrKat(f, m)
 			local bp = p:FindFirstChildOfClass("Backpack")
 			if bp then
 				for _, t in ipairs(bp:GetChildren()) do
-					if chkKnifeKatStr(t.Name) then
+					if chkThreatStr(t.Name) then
 						return true
 					end
 				end
@@ -296,7 +303,7 @@ local function hasKnifeOrKat(f, m)
 	end
 	if m and typeof(m) == "Instance" then
 		for _, d in ipairs(m:GetDescendants()) do
-			if (d:IsA("Tool") or d:IsA("BasePart") or d:IsA("Model")) and chkKnifeKatStr(d.Name) then
+			if (d:IsA("Tool") or d:IsA("BasePart") or d:IsA("Model")) and chkThreatStr(d.Name) then
 				return true
 			end
 		end
@@ -852,7 +859,7 @@ local function gCtx()
 	}
 end
 
-local function updKnifeCycle(c, isCsync)
+local function updThreatCycle(c, isCsync)
 	local now = tick()
 	if st.kState == "idle" or not st.kSaveCf then
 		st.kState = "burst"
@@ -889,7 +896,7 @@ local function updKnifeCycle(c, isCsync)
 			c.lr.AssemblyLinearVelocity = st.kSaveVel or Vector3.zero
 			c.lr.AssemblyAngularVelocity = st.kSaveRot or Vector3.zero
 		end
-		setSt("Status: Knife/Katana Pause (" .. st.mode .. (isCsync and " | Csync" or "") .. ")")
+		setSt("Status: Threat Pause (" .. st.mode .. (isCsync and " | Csync" or "") .. ")")
 		return false
 	end
 
@@ -902,9 +909,9 @@ local function stepNorm()
 		return
 	end
 
-	local hasK = hasKnifeOrKat(c.tgt.Fighter, c.tgt.Model)
-	if hasK then
-		if not updKnifeCycle(c, false) then
+	local hasT = hasThreatWpn(c.tgt.Fighter, c.tgt.Model)
+	if hasT then
+		if not updThreatCycle(c, false) then
 			return
 		end
 	else
@@ -912,7 +919,7 @@ local function stepNorm()
 		st.kSaveCf = nil
 	end
 
-	setSt("Status: Locking (" .. st.mode .. (hasK and " | Knife/Katana" or "") .. ")")
+	setSt("Status: Locking (" .. st.mode .. (hasT and " | Threat" or "") .. ")")
 
 	local tpPos, tpCf = gTpCf(c.eq, c.th, c.tr)
 
@@ -934,9 +941,9 @@ local function stepCs()
 		return
 	end
 
-	local hasK = hasKnifeOrKat(c.tgt.Fighter, c.tgt.Model)
-	if hasK then
-		if not updKnifeCycle(c, true) then
+	local hasT = hasThreatWpn(c.tgt.Fighter, c.tgt.Model)
+	if hasT then
+		if not updThreatCycle(c, true) then
 			return
 		end
 	else
@@ -944,7 +951,7 @@ local function stepCs()
 		st.kSaveCf = nil
 	end
 
-	setSt("Status: Csync (" .. st.mode .. (hasK and " | Knife/Katana" or "") .. ")")
+	setSt("Status: Csync (" .. st.mode .. (hasT and " | Threat" or "") .. ")")
 
 	local currentCFrame = c.lr.CFrame
 	local oldCFrame = currentCFrame
