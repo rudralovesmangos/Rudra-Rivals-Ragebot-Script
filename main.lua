@@ -1366,8 +1366,8 @@ local function initUi()
 	st.mdLbl = box:AddLabel("Target Mode: Humanoid")
 	st.stLbl = box:AddLabel("Status: Idle")
 
-	local aqTab = win:AddTab("Auto Queue")
-	local aqBox = aqTab:AddLeftGroupbox("Auto Queue")
+	local qTab = win:AddTab("Queue")
+	local aqBox = qTab:AddLeftGroupbox("Auto Queue")
 	local qOpts = gQOpts()
 	if not table.find(qOpts, st.aqSel) and #qOpts > 0 then
 		st.aqSel = qOpts[1]
@@ -1376,7 +1376,7 @@ local function initUi()
 		st.qOnceSel = qOpts[1]
 	end
 
-	aqBox:AddLabel("Put this script in your executor's autoexec folder so Auto Queue can re-run after matches/teleports.")
+	aqBox:AddLabel("put in auto-exec for it to work")
 
 	aqBox:AddDropdown("AutoQueueMode", {
 		Text = "Auto Queue Mode",
