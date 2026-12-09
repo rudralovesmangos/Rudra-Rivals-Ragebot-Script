@@ -1173,14 +1173,15 @@ local function resQName(sel)
 end
 
 local function doQOnce(sel)
-	local qn = resQName(sel)
-	setAqSt("Queue: Joining " .. tostring(sel) .. "...")
+	local chosen = (type(sel) == "string" and #sel > 0) and sel or st.qOnceSel or st.aqSel
+	local qn = resQName(chosen)
+	setAqSt("Queue: Joining " .. tostring(chosen) .. "...")
 	task.spawn(function()
 		local ok, res = pcall(function()
 			return mctrl:QueueInto(qn)
 		end)
 		if ok then
-			setAqSt("Queue: Sent (" .. tostring(sel) .. ")")
+			setAqSt("Queue: Sent (" .. tostring(chosen) .. ")")
 		else
 			setAqSt("Queue Error: " .. tostring(res))
 		end
@@ -1406,8 +1407,14 @@ local function initUi()
 		Callback = function(v)
 			if type(v) == "string" and #v > 0 then
 				st.qOnceSel = v
-				doQOnce(v)
 			end
+		end
+	})
+
+	aqBox:AddButton({
+		Text = "Queue Once",
+		Func = function()
+			doQOnce(st.qOnceSel)
 		end
 	})
 
