@@ -9,6 +9,7 @@ local lgt = game:GetService("Lighting")
 local cg = game:GetService("CoreGui")
 local dbs = game:GetService("Debris")
 local hs = game:GetService("HttpService")
+local uis = game:GetService("UserInputService")
 
 local lp = plrs.LocalPlayer
 local pgui = lp:WaitForChild("PlayerGui")
@@ -68,6 +69,7 @@ local rJitterInterval = 0.14
 local aimBindName = "RudraAimbotLock"
 local aimPriority = Enum.RenderPriority.Camera.Value + 1
 local aimRandInterval = 0.25
+local pcToggleKey = Enum.KeyCode.RightShift
 local uiUrl = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/Library.lua"
 local cfgRoot = "Rudra Rivals Ragebot"
 local cfgDir = cfgRoot .. "/Configs"
@@ -92,6 +94,13 @@ local st = {
 	qOnceSel = "1v1",
 	aqRun = false,
 	conn = nil,
+	pcKeyConn = nil,
+	pcGuiRoot = nil,
+	pcGuiBtn = nil,
+	pcGuiOpen = true,
+	isMobile = false,
+	uiLib = nil,
+	uiWin = nil,
 	stLbl = nil,
 	mdLbl = nil,
 	aimMdLbl = nil,
@@ -110,6 +119,26 @@ local st = {
 	rCachedPos = nil,
 	rCachedTgt = nil
 }
+
+local function detectMobile()
+	local okTouch, touch = pcall(function()
+		return uis.TouchEnabled
+	end)
+	local okKb, kb = pcall(function()
+		return uis.KeyboardEnabled
+	end)
+	if okTouch and touch and not (okKb and kb) then
+		return true
+	end
+	local cam = workspace.CurrentCamera
+	if cam then
+		local vp = cam.ViewportSize
+		if okTouch and touch and math.min(vp.X, vp.Y) < 600 then
+			return true
+		end
+	end
+	return false
+end
 
 local function setSt(t)
 	if st.stLbl then
@@ -613,6 +642,166 @@ local function setAimEn(v)
 		end
 		st.aimSavedCamType = nil
 	end
+end
+
+local function setUiVisible(vis)
+	st.pcGuiOpen = vis and true or false
+	if st.pcGuiBtn then
+		st.pcGuiBtn.Text = st.pcGuiOpen and "UI: ON" or "UI: OFF"
+	end
+
+	local win = st.uiWin
+	local lib = st.uiLib
+	local handled = false
+
+	if win then
+		for _, mName in ipairs({ "Toggle", "SetVisible", "Show", "Hide" }) do
+			local fn = win[mName]
+			if type(fn) == "function" then
+				local ok = pcall(function()
+					if mName == "Show" then
+						fn(win)
+					elseif mName == "Hide" then
+						fn(win)
+					elseif mName == "SetVisible" then
+						fn(win, st.pcGuiOpen)
+					elseif mName == "Toggle" then
+						fn(win, st.pcGuiOpen)
+					end
+				end)
+				if ok then
+					handled = true
+					break
+				end
+			end
+		end
+		if not handled then
+			for _, pName in ipairs({ "Visible", "Enabled", "Open" }) do
+				local okSet = pcall(function()
+					win[pName] = st.pcGuiOpen
+				end)
+				if okSet then
+					handled = true
+				end
+			end
+		end
+	end
+
+	if lib then
+		for _, instObj in ipairs({ lib.ScreenGui, lib.MainFrame, lib.Container, lib.Holder }) do
+			if typeof(instObj) == "Instance" then
+				pcall(function()
+					if instObj:IsA("LayerCollector") then
+						instObj.Enabled = st.pcGuiOpen
+					elseif instObj:IsA("GuiObject") then
+						instObj.Visible = st.pcGuiOpen
+					end
+				end)
+				handled = true
+			end
+		end
+	end
+
+	if not handled and not st.isMobile then
+		local containers = {}
+		if typeof(cg) == "Instance" then
+			table.insert(containers, cg)
+		end
+		if typeof(pgui) == "Instance" then
+			table.insert(containers, pgui)
+		end
+		for _, root in ipairs(containers) do
+			for _, child in ipairs(root:GetChildren()) do
+				if child ~= st.pcGuiRoot and (child:IsA("ScreenGui") or child:IsA("GuiObject")) then
+					local nm = string.lower(child.Name)
+					if nm:find("obsidian") or nm:find("ragebot") or nm:find("rudra") or nm:find("rivals") then
+						pcall(function()
+							if child:IsA("LayerCollector") then
+								child.Enabled = st.pcGuiOpen
+							elseif child:IsA("GuiObject") then
+								child.Visible = st.pcGuiOpen
+							end
+						end)
+					end
+				end
+			end
+		end
+	end
+end
+
+local function createPcGuiToggle()
+	if st.pcGuiRoot then
+		return
+	end
+
+	local parentTarget = nil
+	if typeof(cg) == "Instance" then
+		local ok = pcall(function()
+			local testGui = Instance.new("ScreenGui")
+			testGui.Name = "RudraPcGuiToggle"
+			testGui.ResetOnSpawn = false
+			testGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+			testGui.Parent = cg
+			parentTarget = testGui
+		end)
+		if not ok then
+			parentTarget = nil
+		end
+	end
+
+	if not parentTarget then
+		local gui = Instance.new("ScreenGui")
+		gui.Name = "RudraPcGuiToggle"
+		gui.ResetOnSpawn = false
+		gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+		gui.Parent = pgui
+		parentTarget = gui
+	end
+
+	st.pcGuiRoot = parentTarget
+
+	local btn = Instance.new("TextButton")
+	btn.Name = "PcToggleButton"
+	btn.Size = UDim2.new(0, 118, 0, 34)
+	btn.Position = UDim2.new(0, 14, 0.5, -17)
+	btn.BackgroundColor3 = Color3.fromRGB(22, 24, 32)
+	btn.TextColor3 = Color3.fromRGB(240, 244, 255)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 13
+	btn.Text = "UI: ON"
+	btn.AutoButtonColor = true
+	btn.Active = true
+	btn.Draggable = true
+	btn.Parent = parentTarget
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 8)
+	corner.Parent = btn
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(70, 130, 255)
+	stroke.Thickness = 1.2
+	stroke.Parent = btn
+
+	btn.MouseButton1Click:Connect(function()
+		setUiVisible(not st.pcGuiOpen)
+	end)
+
+	st.pcGuiBtn = btn
+
+	if st.pcKeyConn then
+		st.pcKeyConn:Disconnect()
+		st.pcKeyConn = nil
+	end
+
+	st.pcKeyConn = uis.InputBegan:Connect(function(input, gp)
+		if gp then
+			return
+		end
+		if input.KeyCode == pcToggleKey then
+			setUiVisible(not st.pcGuiOpen)
+		end
+	end)
 end
 
 local function isMel(eq)
@@ -1489,18 +1678,33 @@ local function ldUi()
 end
 
 local function initUi()
+	st.isMobile = detectMobile()
+
 	local lib = ldUi()
 	if not lib then
 		warn("Obsidian UI library could not be loaded.")
 		return
 	end
 
-	local win = lib:CreateWindow({
+	st.uiLib = lib
+
+	local winArgs = {
 		Title = "Rudra's Ragebot",
 		Footer = "RIVALS",
 		Center = true,
 		AutoShow = true
-	})
+	}
+
+	if not st.isMobile then
+		winArgs.ToggleKeybind = pcToggleKey
+	end
+
+	local win = lib:CreateWindow(winArgs)
+	st.uiWin = win
+
+	if not st.isMobile then
+		createPcGuiToggle()
+	end
 
 	local rageTab = win:AddTab("Rage")
 	local box = rageTab:AddLeftGroupbox("Ragebot")
