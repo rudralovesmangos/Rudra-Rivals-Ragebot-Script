@@ -65,6 +65,9 @@ local rMaxDist = 18
 local rHeightOff = 3.5
 local rSamples = 36
 local rJitterInterval = 0.14
+local aimBindName = "RudraAimbotLock"
+local aimPriority = Enum.RenderPriority.Camera.Value + 1
+local aimRandInterval = 0.25
 local uiUrl = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/Library.lua"
 local cfgRoot = "Rudra Rivals Ragebot"
 local cfgDir = cfgRoot .. "/Configs"
@@ -76,6 +79,14 @@ local st = {
 	on = false,
 	mode = "Humanoid",
 	csync = false,
+	aimOn = false,
+	aimMode = "Humanoid",
+	aimPartMode = "Head",
+	aimSmooth = 0,
+	aimSavedCamType = nil,
+	aimRandPart = nil,
+	aimRandModel = nil,
+	aimRandLast = 0,
 	aqOn = false,
 	aqSel = "1v1",
 	qOnceSel = "1v1",
@@ -83,9 +94,12 @@ local st = {
 	conn = nil,
 	stLbl = nil,
 	mdLbl = nil,
+	aimMdLbl = nil,
+	aimPartLbl = nil,
 	aqLbl = nil,
 	rbTog = nil,
 	csTog = nil,
+	aimTog = nil,
 	aqTog = nil,
 	kState = "idle",
 	kPhaseStart = 0,
@@ -113,6 +127,22 @@ local function setMd()
 	end
 	if st.on then
 		setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. ")")
+	end
+end
+
+local function setAimMd()
+	if st.aimMdLbl then
+		pcall(function()
+			st.aimMdLbl:SetText("Aimbot Mode: " .. st.aimMode)
+		end)
+	end
+end
+
+local function setAimPartMd()
+	if st.aimPartLbl then
+		pcall(function()
+			st.aimPartLbl:SetText("Lock Target: " .. st.aimPartMode)
+		end)
 	end
 end
 
@@ -188,6 +218,37 @@ local function gHead(m)
 		return nil
 	end
 	return m:FindFirstChild("Head") or gRoot(m)
+end
+
+local function gAimPart(m)
+	if not m then
+		return nil
+	end
+	if st.aimPartMode == "Head" then
+		return gHead(m)
+	elseif st.aimPartMode == "Humanoid" then
+		return gRoot(m) or gHead(m)
+	elseif st.aimPartMode == "Random" then
+		local now = tick()
+		if st.aimRandPart and st.aimRandModel == m and st.aimRandPart:IsDescendantOf(m) and (now - st.aimRandLast) < aimRandInterval then
+			return st.aimRandPart
+		end
+		local parts = {}
+		for _, d in ipairs(m:GetDescendants()) do
+			if d:IsA("BasePart") then
+				table.insert(parts, d)
+			end
+		end
+		if #parts > 0 then
+			local picked = parts[rng:NextInteger(1, #parts)]
+			st.aimRandPart = picked
+			st.aimRandModel = m
+			st.aimRandLast = now
+			return picked
+		end
+		return gHead(m) or gRoot(m)
+	end
+	return gHead(m) or gRoot(m)
 end
 
 local function gHum(m)
@@ -419,6 +480,139 @@ local function gTgt(lf)
 	end
 
 	return nil
+end
+
+local function gAimTgt(lf, cam)
+	local lc = lp.Character
+	local lr = gRoot(lc)
+	if not lr or not cam then
+		return nil
+	end
+
+	local vp = cam.ViewportSize
+	local mid = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+	local lpPos = lr.Position
+	local bestPart = nil
+	local bestScore = math.huge
+	local seen = {}
+
+	local function evalM(m, f)
+		if not m or seen[m] then
+			return
+		end
+		seen[m] = true
+		if not isHumOk(m, lc) then
+			return
+		end
+		if st.aimMode == "Enemy" and isProt(f, m) then
+			return
+		end
+
+		local ap = gAimPart(m)
+		local r = gRoot(m)
+		if not ap or not r then
+			return
+		end
+
+		local sp, onScr = cam:WorldToViewportPoint(ap.Position)
+		if not onScr or sp.Z <= 0 then
+			return
+		end
+
+		local scrDist = (Vector2.new(sp.X, sp.Y) - mid).Magnitude
+		local worldDist = (r.Position - lpPos).Magnitude
+		local score = scrDist + worldDist * 0.01
+
+		if score < bestScore then
+			bestScore = score
+			bestPart = ap
+		end
+	end
+
+	if st.aimMode == "Enemy" then
+		for _, f in pairs(fctrl.Objects or {}) do
+			if isEnm(f, lf) then
+				local m = (f.Entity and f.Entity.Model) or (f.Player and f.Player.Character)
+				evalM(m, f)
+			end
+		end
+	else
+		for _, o in ipairs(workspace:GetDescendants()) do
+			if o:IsA("Humanoid") and o.Health > 0 then
+				local par = o.Parent
+				if par and par:IsA("Model") then
+					evalM(par, nil)
+				end
+			end
+		end
+		for _, f in pairs(fctrl.Objects or {}) do
+			if f ~= lf and not f.IsLocalPlayer then
+				local m = (f.Entity and f.Entity.Model) or (f.Player and f.Player.Character)
+				evalM(m, f)
+			end
+		end
+	end
+
+	return bestPart
+end
+
+local function stepAimbot()
+	if not st.aimOn then
+		return
+	end
+	local cam = workspace.CurrentCamera
+	if not cam then
+		return
+	end
+
+	cam.CameraType = Enum.CameraType.Scriptable
+
+	local lf = fctrl.LocalFighter or fctrl:GetFighter(lp)
+	local ap = gAimTgt(lf, cam)
+	if not ap then
+		return
+	end
+
+	local curCf = cam.CFrame
+	local goalCf = CFrame.lookAt(curCf.Position, ap.Position)
+	local sm = math.clamp(tonumber(st.aimSmooth) or 0, 0, 100)
+
+	if sm <= 0 then
+		cam.CFrame = goalCf
+	else
+		local alpha = math.clamp(1 - (sm / 100), 0.01, 1)
+		cam.CFrame = curCf:Lerp(goalCf, alpha)
+	end
+end
+
+local function setAimEn(v)
+	st.aimOn = v
+	syncTog(st.aimTog, v)
+
+	if v then
+		local cam = workspace.CurrentCamera
+		if cam then
+			if st.aimSavedCamType == nil then
+				st.aimSavedCamType = cam.CameraType
+			end
+			cam.CameraType = Enum.CameraType.Scriptable
+		end
+		pcall(function()
+			rs:UnbindFromRenderStep(aimBindName)
+		end)
+		rs:BindToRenderStep(aimBindName, aimPriority, stepAimbot)
+	else
+		pcall(function()
+			rs:UnbindFromRenderStep(aimBindName)
+		end)
+		st.aimRandPart = nil
+		st.aimRandModel = nil
+		local cam = workspace.CurrentCamera
+		if cam then
+			cam.CameraType = st.aimSavedCamType or Enum.CameraType.Custom
+		end
+		st.aimSavedCamType = nil
+	end
 end
 
 local function isMel(eq)
@@ -1105,7 +1299,7 @@ local function stopLoop()
 		rs:UnbindFromRenderStep("restore")
 	end)
 	if workspace.CurrentCamera then
-		workspace.CurrentCamera.CameraType = Enum.CameraType.Custom
+		workspace.CurrentCamera.CameraType = st.aimOn and Enum.CameraType.Scriptable or Enum.CameraType.Custom
 	end
 end
 
@@ -1365,6 +1559,77 @@ local function initUi()
 
 	st.mdLbl = box:AddLabel("Target Mode: Humanoid")
 	st.stLbl = box:AddLabel("Status: Idle")
+
+	local combatTab = win:AddTab("Combat")
+	local aimBox = combatTab:AddLeftGroupbox("Aimbot")
+
+	st.aimTog = aimBox:AddToggle("AimbotEnabled", {
+		Text = "Aimbot",
+		Default = false,
+		Callback = function(v)
+			setAimEn(v)
+		end
+	})
+
+	aimBox:AddSlider("AimbotSmoothness", {
+		Text = "Smoothness",
+		Default = 0,
+		Min = 0,
+		Max = 100,
+		Rounding = 0,
+		Callback = function(v)
+			st.aimSmooth = tonumber(v) or 0
+		end
+	})
+
+	aimBox:AddButton({
+		Text = "Humanoid",
+		Func = function()
+			st.aimMode = "Humanoid"
+			setAimMd()
+		end
+	})
+
+	aimBox:AddButton({
+		Text = "Enemy Only",
+		Func = function()
+			st.aimMode = "Enemy"
+			setAimMd()
+		end
+	})
+
+	aimBox:AddButton({
+		Text = "Head",
+		Func = function()
+			st.aimPartMode = "Head"
+			st.aimRandPart = nil
+			st.aimRandModel = nil
+			setAimPartMd()
+		end
+	})
+
+	aimBox:AddButton({
+		Text = "Humanoid",
+		Func = function()
+			st.aimPartMode = "Humanoid"
+			st.aimRandPart = nil
+			st.aimRandModel = nil
+			setAimPartMd()
+		end
+	})
+
+	aimBox:AddButton({
+		Text = "Random",
+		Func = function()
+			st.aimPartMode = "Random"
+			st.aimRandPart = nil
+			st.aimRandModel = nil
+			setAimPartMd()
+		end
+	})
+
+	st.aimMdLbl = aimBox:AddLabel("Aimbot Mode: Humanoid")
+	st.aimPartLbl = aimBox:AddLabel("Lock Target: Head")
 
 	local qTab = win:AddTab("Queue")
 	local aqBox = qTab:AddLeftGroupbox("Auto Queue")
