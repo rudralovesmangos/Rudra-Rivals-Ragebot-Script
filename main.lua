@@ -2,14 +2,21 @@ repeat
 	task.wait()
 until game:IsLoaded()
 
-local plrs = game:GetService("Players")
-local rep = game:GetService("ReplicatedStorage")
-local rs = game:GetService("RunService")
-local lgt = game:GetService("Lighting")
-local cg = game:GetService("CoreGui")
-local dbs = game:GetService("Debris")
-local hs = game:GetService("HttpService")
-local uis = game:GetService("UserInputService")
+local function cloneService(service)
+	local game = cloneref(game)
+	local raw = game:GetService(service)
+	local cloned = cloneref(raw)
+	return game, raw, cloned
+end
+
+local game, plrs = cloneService("Players")
+local _, rep = cloneService("ReplicatedStorage")
+local _, rs = cloneService("RunService")
+local _, lgt = cloneService("Lighting")
+local _, cg = cloneService("CoreGui")
+local _, dbs = cloneService("Debris")
+local _, hs = cloneService("HttpService")
+local _, uis = cloneService("UserInputService")
 
 local lp = plrs.LocalPlayer
 local pgui = lp:WaitForChild("PlayerGui")
