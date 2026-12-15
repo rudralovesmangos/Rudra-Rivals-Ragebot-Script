@@ -2,21 +2,21 @@ repeat
 	task.wait()
 until game:IsLoaded()
 
-local function cloneService(service)
-	local game = cloneref(game)
-	local raw = game:GetService(service)
+local function cloneS(service)
+	local Game = cloneref(game)
+	local raw = Game:GetService(service)
 	local cloned = cloneref(raw)
-	return game, raw, cloned
+	return cloned, Game
 end
 
-local game, plrs = cloneService("Players")
-local _, rep = cloneService("ReplicatedStorage")
-local _, rs = cloneService("RunService")
-local _, lgt = cloneService("Lighting")
-local _, cg = cloneService("CoreGui")
-local _, dbs = cloneService("Debris")
-local _, hs = cloneService("HttpService")
-local _, uis = cloneService("UserInputService")
+local plrs, Game = cloneS("Players")
+local rep = cloneS("ReplicatedStorage")
+local rs = cloneS("RunService")
+local lgt = cloneS("Lighting")
+local cg = cloneS("CoreGui")
+local dbs = cloneS("Debris")
+local hs = cloneS("HttpService")
+local uis = cloneS("UserInputService")
 
 local lp = plrs.LocalPlayer
 local pgui = lp:WaitForChild("PlayerGui")
@@ -1666,7 +1666,7 @@ end
 
 local function ldUi()
 	local ok, src = pcall(function()
-		return game:HttpGet(uiUrl)
+		return Game:HttpGet(uiUrl)
 	end)
 	if not ok or type(src) ~= "string" or #src == 0 then
 		return nil
