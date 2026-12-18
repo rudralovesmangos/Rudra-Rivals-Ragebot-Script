@@ -2,6 +2,8 @@ repeat
 	task.wait()
 until game:IsLoaded()
 
+setthreadidentity(8)
+
 local function cloneS(service)
 	local Game = cloneref(game)
 	local raw = Game:GetService(service)
