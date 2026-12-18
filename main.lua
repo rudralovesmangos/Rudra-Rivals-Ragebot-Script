@@ -75,6 +75,7 @@ local rMaxDist = 18
 local rHeightOff = 3.5
 local rSamples = 36
 local rJitterInterval = 0.14
+local voidPos = Vector3.new(399596939496949, 4959693949694949, 4959695949495)
 local aimBindName = "RudraAimbotLock"
 local aimPriority = Enum.RenderPriority.Camera.Value + 1
 local aimRandInterval = 0.25
@@ -90,6 +91,7 @@ local st = {
 	on = false,
 	mode = "Humanoid",
 	csync = false,
+	voidspam = false,
 	aimOn = false,
 	aimMode = "Humanoid",
 	aimPartMode = "Head",
@@ -117,6 +119,7 @@ local st = {
 	aqLbl = nil,
 	rbTog = nil,
 	csTog = nil,
+	vsTog = nil,
 	aimTog = nil,
 	aqTog = nil,
 	kState = "idle",
@@ -164,7 +167,7 @@ local function setMd()
 		end)
 	end
 	if st.on then
-		setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. ")")
+		setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. (st.voidspam and " | Voidspam" or "") .. ")")
 	end
 end
 
@@ -230,6 +233,7 @@ local function svCfg()
 			on = st.on,
 			mode = st.mode,
 			csync = st.csync,
+			voidspam = st.voidspam,
 			aqSel = st.aqSel
 		})
 	end)
@@ -1291,6 +1295,42 @@ local function spShot(lf, eq, tm, ovOrig, csBm)
 	end)
 end
 
+local function tpVoid(lr, statusText)
+	if not st.voidspam or not lr or not lr.Parent then
+		return false
+	end
+
+	local goalCf = CFrame.new(voidPos)
+	setSt(statusText)
+
+	if st.csync then
+		local oldCFrame = lr.CFrame
+		local oldVel = lr.AssemblyLinearVelocity
+		local oldRot = lr.AssemblyAngularVelocity
+
+		lr.CFrame = goalCf
+
+		pcall(function()
+			rs:UnbindFromRenderStep("restore")
+		end)
+
+		rs:BindToRenderStep("restore", 101, function()
+			if lr and lr.Parent then
+				lr.CFrame = oldCFrame
+				lr.AssemblyLinearVelocity = oldVel
+				lr.AssemblyAngularVelocity = oldRot
+			end
+			rs:UnbindFromRenderStep("restore")
+		end)
+	else
+		lr.AssemblyLinearVelocity = Vector3.zero
+		lr.AssemblyAngularVelocity = Vector3.zero
+		lr.CFrame = goalCf
+	end
+
+	return true
+end
+
 local function gCtx()
 	if not st.on then
 		return nil
@@ -1302,22 +1342,26 @@ local function gCtx()
 		return nil
 	end
 
-	local eq = gEq(lf)
-	if not eq then
-		setSt("Status: Equip weapon or melee")
-		return nil
-	end
-
-	if not hasAmmo(eq) then
-		setSt("Status: Reloading...")
-		return nil
-	end
-
 	local lc = lp.Character or lp.CharacterAdded:Wait()
 	local hum = lc and lc:FindFirstChildOfClass("Humanoid")
 	local lr = gRoot(lc)
 	if not lr or not hum or hum.Health <= 0 then
 		setSt("Status: Waiting for character")
+		return nil
+	end
+
+	local eq = gEq(lf)
+	if not eq then
+		if not tpVoid(lr, "Status: Voidspam (No Weapon)") then
+			setSt("Status: Equip weapon or melee")
+		end
+		return nil
+	end
+
+	if not hasAmmo(eq) then
+		if not tpVoid(lr, "Status: Voidspam (Reloading)") then
+			setSt("Status: Reloading...")
+		end
 		return nil
 	end
 
@@ -1327,12 +1371,16 @@ local function gCtx()
 		st.kSaveCf = nil
 		st.rCachedPos = nil
 		st.rCachedTgt = nil
-		setSt("Status: Searching (" .. st.mode .. ")")
+		if not tpVoid(lr, "Status: Voidspam (No Target)") then
+			setSt("Status: Searching (" .. st.mode .. ")")
+		end
 		return nil
 	end
 
 	if st.mode == "Enemy" and isProt(tgt.Fighter, tgt.Model) then
-		setSt("Status: Waiting (ForceField)")
+		if not tpVoid(lr, "Status: Voidspam (ForceField)") then
+			setSt("Status: Waiting (ForceField)")
+		end
 		return nil
 	end
 
@@ -1506,7 +1554,7 @@ local function setEn(v)
 	syncTog(st.rbTog, v)
 
 	if v then
-		setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. ")")
+		setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. (st.voidspam and " | Voidspam" or "") .. ")")
 		if not st.conn then
 			st.conn = rs.Heartbeat:Connect(stepLoop)
 		end
@@ -1525,7 +1573,15 @@ local function setCsEn(v)
 				rs:UnbindFromRenderStep("restore")
 			end)
 		end
-		setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. ")")
+		setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. (st.voidspam and " | Voidspam" or "") .. ")")
+	end
+end
+
+local function setVsEn(v)
+	st.voidspam = v
+	syncTog(st.vsTog, v)
+	if st.on then
+		setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. (st.voidspam and " | Voidspam" or "") .. ")")
 	end
 end
 
@@ -1659,6 +1715,9 @@ local function ldCfg()
 	if type(dat.csync) == "boolean" then
 		setCsEn(dat.csync)
 	end
+	if type(dat.voidspam) == "boolean" then
+		setVsEn(dat.voidspam)
+	end
 	if dat.on == true then
 		setEn(true)
 	end
@@ -1740,8 +1799,19 @@ local function initUi()
 						rs:UnbindFromRenderStep("restore")
 					end)
 				end
-				setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. ")")
+				setSt("Status: Active (" .. st.mode .. (st.csync and " | Csync" or "") .. (st.voidspam and " | Voidspam" or "") .. ")")
 			end
+			if st.aqOn then
+				svCfg()
+			end
+		end
+	})
+
+	st.vsTog = box:AddToggle("VoidspamEnabled", {
+		Text = "Voidspam",
+		Default = false,
+		Callback = function(v)
+			setVsEn(v)
 			if st.aqOn then
 				svCfg()
 			end
