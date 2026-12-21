@@ -73,81 +73,105 @@ local function registerBlockedRemote(inst)
 	end
 end
 
+local function isBlockedModRemote(inst)
+	if typeof(inst) ~= "Instance" then
+		return false
+	end
+	if blockedRemoteSet[inst] then
+		return true
+	end
+	if blockedModRemotes[inst.Name] then
+		local ok, match = pcall(function()
+			if modRemFolder and inst:IsDescendantOf(modRemFolder) then
+				return true
+			end
+			local par = inst.Parent
+			return par ~= nil and par.Name == "Moderator"
+		end)
+		if ok and match then
+			blockedRemoteSet[inst] = true
+			return true
+		end
+	end
+	return false
+end
+
 local function initModBlocker()
 	if modHooked then
 		return
 	end
+	modHooked = true
 
-	local okFolder, folder = pcall(function()
-		local remsRoot = rep:FindFirstChild("Remotes") or rep:WaitForChild("Remotes", 10)
+	task.spawn(function()
+		local remsRoot = rep:FindFirstChild("Remotes") or rep:WaitForChild("Remotes", 5)
 		if not remsRoot then
-			return nil
+			return
 		end
-		return remsRoot:FindFirstChild("Moderator") or remsRoot:WaitForChild("Moderator", 10)
-	end)
-
-	if okFolder and folder then
+		local folder = remsRoot:FindFirstChild("Moderator") or remsRoot:WaitForChild("Moderator", 5)
+		if not folder then
+			return
+		end
 		modRemFolder = folder
 		for _, child in ipairs(folder:GetDescendants()) do
 			registerBlockedRemote(child)
 		end
 		folder.DescendantAdded:Connect(registerBlockedRemote)
-	end
+	end)
 
 	if typeof(hookmetamethod) == "function" and typeof(getnamecallmethod) == "function" then
-		local okHook, prevNamecall = pcall(hookmetamethod, Game, "__namecall", function(self, ...)
-			local method = getnamecallmethod()
-			if method == "FireServer" or method == "InvokeServer" then
-				local isBlocked = blockedRemoteSet[self]
-				if not isBlocked and typeof(self) == "Instance" and blockedModRemotes[self.Name] then
-					if modRemFolder and self:IsDescendantOf(modRemFolder) then
-						blockedRemoteSet[self] = true
-						isBlocked = true
-					elseif self.Parent and self.Parent.Name == "Moderator" then
-						blockedRemoteSet[self] = true
-						isBlocked = true
+		local prevNamecall
+		local okHook = pcall(function()
+			prevNamecall = hookmetamethod(Game, "__namecall", function(self, ...)
+				local method = getnamecallmethod()
+				if method == "FireServer" or method == "InvokeServer" then
+					if isBlockedModRemote(self) then
+						return nil
 					end
 				end
-				if isBlocked then
-					return nil
-				end
-			end
-			return prevNamecall(self, ...)
+				return prevNamecall(self, ...)
+			end)
 		end)
-		if okHook and type(prevNamecall) == "function" then
-			modHooked = true
+		if not okHook or type(prevNamecall) ~= "function" then
+			modHooked = false
 		end
 	end
 
 	if typeof(hookfunction) == "function" then
-		pcall(function()
+		local okFire, origFireServer = pcall(function()
 			local sampleRemote = Instance.new("RemoteEvent")
-			local origFireServer = sampleRemote.FireServer
+			local fn = sampleRemote.FireServer
 			sampleRemote:Destroy()
-			if type(origFireServer) == "function" then
-				local prevFire
+			return fn
+		end)
+		if okFire and type(origFireServer) == "function" then
+			local prevFire
+			pcall(function()
 				prevFire = hookfunction(origFireServer, function(self, ...)
-					if blockedRemoteSet[self] or (typeof(self) == "Instance" and blockedModRemotes[self.Name] and modRemFolder and self:IsDescendantOf(modRemFolder)) then
+					if isBlockedModRemote(self) then
 						return nil
 					end
 					return prevFire(self, ...)
 				end)
-			end
-		end)
-		pcall(function()
+			end)
+		end
+
+		local okInvoke, origInvokeServer = pcall(function()
 			local sampleFunc = Instance.new("RemoteFunction")
-			local origInvokeServer = sampleFunc.InvokeServer
+			local fn = sampleFunc.InvokeServer
 			sampleFunc:Destroy()
-			if type(origInvokeServer) == "function" then
-				local prevInvoke
+			return fn
+		end)
+		if okInvoke and type(origInvokeServer) == "function" then
+			local prevInvoke
+			pcall(function()
 				prevInvoke = hookfunction(origInvokeServer, function(self, ...)
-					if blockedRemoteSet[self] or (typeof(self) == "Instance" and blockedModRemotes[self.Name] and modRemFolder and self:IsDescendantOf(modRemFolder)) then
+					if isBlockedModRemote(self) then
 						return nil
 					end
 					return prevInvoke(self, ...)
 				end)
-			end
-		end)
+			end)
+		end
 	end
 end
 
