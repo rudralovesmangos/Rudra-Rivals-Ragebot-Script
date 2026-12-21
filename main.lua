@@ -210,6 +210,7 @@ local uiUrl = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/Lib
 local cfgRoot = "Rudra Rivals Ragebot"
 local cfgDir = cfgRoot .. "/Configs"
 local cfgFile = cfgDir .. "/autoqueue_cfg.json"
+local userCfgDir = cfgRoot .. "/Presets"
 
 local rng = Random.new()
 
@@ -230,6 +231,21 @@ local st = {
 	aqSel = "1v1",
 	qOnceSel = "1v1",
 	aqRun = false,
+	lgtOn = false,
+	lgtColor = Color3.fromRGB(165, 200, 255),
+	lgtTime = 14,
+	lgtBrightness = 2,
+	lgtExposure = 0,
+	lgtFogEnd = 100000,
+	lgtGlobalShadows = true,
+	lgtSaved = nil,
+	lgtConn = nil,
+	lgtPickerGui = nil,
+	lgtPickerOpen = false,
+	cfgName = "",
+	cfgSel = "",
+	cfgDropdown = nil,
+	cfgStatusLbl = nil,
 	conn = nil,
 	pcKeyConn = nil,
 	pcGuiRoot = nil,
@@ -248,6 +264,12 @@ local st = {
 	vsTog = nil,
 	aimTog = nil,
 	aqTog = nil,
+	lgtTog = nil,
+	lgtTimeSlider = nil,
+	lgtBrightSlider = nil,
+	lgtExpSlider = nil,
+	lgtFogSlider = nil,
+	lgtShadowTog = nil,
 	kState = "idle",
 	kPhaseStart = 0,
 	kSaveCf = nil,
@@ -321,6 +343,14 @@ local function setAqSt(t)
 	end
 end
 
+local function setCfgSt(t)
+	if st.cfgStatusLbl then
+		pcall(function()
+			st.cfgStatusLbl:SetText("Config Status: " .. tostring(t))
+		end)
+	end
+end
+
 local function syncTog(tog, val)
 	if not tog then
 		return
@@ -330,6 +360,19 @@ local function syncTog(tog, val)
 			tog:SetValue(val)
 		elseif typeof(tog.Set) == "function" then
 			tog:Set(val)
+		end
+	end)
+end
+
+local function syncSlider(sld, val)
+	if not sld then
+		return
+	end
+	pcall(function()
+		if typeof(sld.SetValue) == "function" then
+			sld:SetValue(val)
+		elseif typeof(sld.Set) == "function" then
+			sld:Set(val)
 		end
 	end)
 end
@@ -345,6 +388,9 @@ local function ensDir()
 		end
 		if not isfolder(cfgDir) then
 			pcall(makefolder, cfgDir)
+		end
+		if not isfolder(userCfgDir) then
+			pcall(makefolder, userCfgDir)
 		end
 	end
 end
@@ -371,6 +417,498 @@ end
 local function delCfg()
 	if hasFs() and isfile(cfgFile) and typeof(delfile) == "function" then
 		pcall(delfile, cfgFile)
+	end
+end
+
+local function sanitizeCfgName(name)
+	local s = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	s = s:gsub("[^%w%-%_ ]", "")
+	return s
+end
+
+local function listUserConfigs()
+	local files = {}
+	if not hasFs() or typeof(listfiles) ~= "function" then
+		return files
+	end
+	ensDir()
+	local ok, res = pcall(listfiles, userCfgDir)
+	if not ok or type(res) ~= "table" then
+		return files
+	end
+	for _, path in ipairs(res) do
+		local nm = tostring(path):match("([^/\\]+)$") or tostring(path)
+		if nm:sub(-5) == ".json" then
+			nm = nm:sub(1, -6)
+		end
+		if #nm > 0 then
+			table.insert(files, nm)
+		end
+	end
+	table.sort(files)
+	return files
+end
+
+local function refreshCfgDropdown(selectName)
+	local list = listUserConfigs()
+	if selectName and #selectName > 0 then
+		st.cfgSel = selectName
+	elseif #list > 0 and not table.find(list, st.cfgSel) then
+		st.cfgSel = list[1]
+	elseif #list == 0 then
+		st.cfgSel = ""
+	end
+	if st.cfgDropdown then
+		pcall(function()
+			if typeof(st.cfgDropdown.SetValues) == "function" then
+				st.cfgDropdown:SetValues(list)
+			elseif typeof(st.cfgDropdown.Refresh) == "function" then
+				st.cfgDropdown:Refresh(list)
+			end
+			if #st.cfgSel > 0 and typeof(st.cfgDropdown.SetValue) == "function" then
+				st.cfgDropdown:SetValue(st.cfgSel)
+			end
+		end)
+	end
+end
+
+local function captureLighting()
+	local saved = {
+		ClockTime = lgt.ClockTime,
+		Brightness = lgt.Brightness,
+		ExposureCompensation = lgt.ExposureCompensation,
+		FogEnd = lgt.FogEnd,
+		GlobalShadows = lgt.GlobalShadows,
+		Ambient = lgt.Ambient,
+		OutdoorAmbient = lgt.OutdoorAmbient,
+		ColorShift_Top = lgt.ColorShift_Top,
+		ColorShift_Bottom = lgt.ColorShift_Bottom
+	}
+	return saved
+end
+
+local function applyLighting()
+	if not st.lgtOn then
+		return
+	end
+	local col = st.lgtColor or Color3.fromRGB(165, 200, 255)
+	pcall(function()
+		lgt.ClockTime = tonumber(st.lgtTime) or 14
+		lgt.Brightness = tonumber(st.lgtBrightness) or 2
+		lgt.ExposureCompensation = tonumber(st.lgtExposure) or 0
+		lgt.FogEnd = tonumber(st.lgtFogEnd) or 100000
+		lgt.GlobalShadows = st.lgtGlobalShadows and true or false
+		lgt.Ambient = col
+		lgt.OutdoorAmbient = col
+		lgt.ColorShift_Top = col
+	end)
+end
+
+local function restoreLighting()
+	local saved = st.lgtSaved
+	if not saved then
+		return
+	end
+	pcall(function()
+		lgt.ClockTime = saved.ClockTime
+		lgt.Brightness = saved.Brightness
+		lgt.ExposureCompensation = saved.ExposureCompensation
+		lgt.FogEnd = saved.FogEnd
+		lgt.GlobalShadows = saved.GlobalShadows
+		lgt.Ambient = saved.Ambient
+		lgt.OutdoorAmbient = saved.OutdoorAmbient
+		lgt.ColorShift_Top = saved.ColorShift_Top
+		lgt.ColorShift_Bottom = saved.ColorShift_Bottom
+	end)
+	st.lgtSaved = nil
+end
+
+local function setLightingEn(v)
+	st.lgtOn = v
+	syncTog(st.lgtTog, v)
+	if v then
+		if not st.lgtSaved then
+			st.lgtSaved = captureLighting()
+		end
+		applyLighting()
+		if not st.lgtConn then
+			st.lgtConn = rs.RenderStepped:Connect(function()
+				if st.lgtOn then
+					applyLighting()
+				end
+			end)
+		end
+	else
+		if st.lgtConn then
+			st.lgtConn:Disconnect()
+			st.lgtConn = nil
+		end
+		restoreLighting()
+	end
+end
+
+local function toggleRgbPicker(forceState)
+	if forceState ~= nil then
+		st.lgtPickerOpen = forceState and true or false
+	else
+		st.lgtPickerOpen = not st.lgtPickerOpen
+	end
+
+	if not st.lgtPickerOpen then
+		if st.lgtPickerGui then
+			st.lgtPickerGui.Enabled = false
+		end
+		return
+	end
+
+	if st.lgtPickerGui then
+		st.lgtPickerGui.Enabled = true
+		return
+	end
+
+	local parentTarget = nil
+	if typeof(cg) == "Instance" then
+		pcall(function()
+			local g = Instance.new("ScreenGui")
+			g.Name = "RudraRgbPicker"
+			g.ResetOnSpawn = false
+			g.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+			g.Parent = cg
+			parentTarget = g
+		end)
+	end
+	if not parentTarget then
+		local g = Instance.new("ScreenGui")
+		g.Name = "RudraRgbPicker"
+		g.ResetOnSpawn = false
+		g.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+		g.Parent = pgui
+		parentTarget = g
+	end
+	st.lgtPickerGui = parentTarget
+
+	local frame = Instance.new("Frame")
+	frame.Size = UDim2.new(0, 270, 0, 195)
+	frame.Position = UDim2.new(0.5, -135, 0.5, -97)
+	frame.BackgroundColor3 = Color3.fromRGB(20, 22, 30)
+	frame.Active = true
+	frame.Draggable = true
+	frame.Parent = parentTarget
+
+	local fc = Instance.new("UICorner")
+	fc.CornerRadius = UDim.new(0, 10)
+	fc.Parent = frame
+
+	local fs = Instance.new("UIStroke")
+	fs.Color = Color3.fromRGB(70, 130, 255)
+	fs.Thickness = 1.2
+	fs.Parent = frame
+
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.new(1, -40, 0, 30)
+	title.Position = UDim2.new(0, 12, 0, 4)
+	title.BackgroundTransparency = 1
+	title.Text = "Lighting RGB Picker"
+	title.TextColor3 = Color3.fromRGB(240, 244, 255)
+	title.Font = Enum.Font.GothamBold
+	title.TextSize = 13
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.Parent = frame
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.Size = UDim2.new(0, 26, 0, 26)
+	closeBtn.Position = UDim2.new(1, -32, 0, 6)
+	closeBtn.BackgroundColor3 = Color3.fromRGB(45, 25, 32)
+	closeBtn.TextColor3 = Color3.fromRGB(255, 210, 220)
+	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.TextSize = 12
+	closeBtn.Text = "X"
+	closeBtn.Parent = frame
+
+	local cc = Instance.new("UICorner")
+	cc.CornerRadius = UDim.new(0, 6)
+	cc.Parent = closeBtn
+
+	local preview = Instance.new("Frame")
+	preview.Size = UDim2.new(1, -24, 0, 24)
+	preview.Position = UDim2.new(0, 12, 0, 38)
+	preview.BackgroundColor3 = st.lgtColor
+	preview.Parent = frame
+
+	local pc = Instance.new("UICorner")
+	pc.CornerRadius = UDim.new(0, 6)
+	pc.Parent = preview
+
+	local rVal = math.floor(st.lgtColor.R * 255 + 0.5)
+	local gVal = math.floor(st.lgtColor.G * 255 + 0.5)
+	local bVal = math.floor(st.lgtColor.B * 255 + 0.5)
+
+	local function makeChannel(labelText, yPos, initVal, accentCol, onChange)
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(0, 68, 0, 20)
+		lbl.Position = UDim2.new(0, 12, 0, yPos)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = labelText .. ": " .. tostring(initVal)
+		lbl.TextColor3 = Color3.fromRGB(220, 226, 240)
+		lbl.Font = Enum.Font.Gotham
+		lbl.TextSize = 12
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = frame
+
+		local bar = Instance.new("TextButton")
+		bar.Size = UDim2.new(1, -96, 0, 16)
+		bar.Position = UDim2.new(0, 84, 0, yPos + 2)
+		bar.BackgroundColor3 = Color3.fromRGB(36, 40, 54)
+		bar.Text = ""
+		bar.AutoButtonColor = false
+		bar.Parent = frame
+
+		local bc = Instance.new("UICorner")
+		bc.CornerRadius = UDim.new(0, 5)
+		bc.Parent = bar
+
+		local fill = Instance.new("Frame")
+		fill.Size = UDim2.new(initVal / 255, 0, 1, 0)
+		fill.BackgroundColor3 = accentCol
+		fill.BorderSizePixel = 0
+		fill.Parent = bar
+
+		local fc2 = Instance.new("UICorner")
+		fc2.CornerRadius = UDim.new(0, 5)
+		fc2.Parent = fill
+
+		local dragging = false
+		local function updateFromX(x)
+			local rel = math.clamp((x - bar.AbsolutePosition.X) / math.max(1, bar.AbsoluteSize.X), 0, 1)
+			local v = math.floor(rel * 255 + 0.5)
+			fill.Size = UDim2.new(v / 255, 0, 1, 0)
+			lbl.Text = labelText .. ": " .. tostring(v)
+			onChange(v)
+		end
+
+		bar.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = true
+				updateFromX(input.Position.X)
+			end
+		end)
+		bar.InputEnded:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = false
+			end
+		end)
+		uis.InputChanged:Connect(function(input)
+			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+				updateFromX(input.Position.X)
+			end
+		end)
+	end
+
+	local function refreshColor()
+		st.lgtColor = Color3.fromRGB(rVal, gVal, bVal)
+		preview.BackgroundColor3 = st.lgtColor
+		if st.lgtOn then
+			applyLighting()
+		end
+	end
+
+	makeChannel("R", 74, rVal, Color3.fromRGB(235, 70, 85), function(v)
+		rVal = v
+		refreshColor()
+	end)
+	makeChannel("G", 108, gVal, Color3.fromRGB(70, 225, 120), function(v)
+		gVal = v
+		refreshColor()
+	end)
+	makeChannel("B", 142, bVal, Color3.fromRGB(75, 145, 255), function(v)
+		bVal = v
+		refreshColor()
+	end)
+
+	closeBtn.MouseButton1Click:Connect(function()
+		toggleRgbPicker(false)
+	end)
+end
+
+local function serializeAllSettings()
+	return {
+		on = st.on,
+		mode = st.mode,
+		csync = st.csync,
+		voidspam = st.voidspam,
+		aimOn = st.aimOn,
+		aimMode = st.aimMode,
+		aimPartMode = st.aimPartMode,
+		aimSmooth = st.aimSmooth,
+		aqOn = st.aqOn,
+		aqSel = st.aqSel,
+		qOnceSel = st.qOnceSel,
+		lgtOn = st.lgtOn,
+		lgtColor = {
+			math.floor(st.lgtColor.R * 255 + 0.5),
+			math.floor(st.lgtColor.G * 255 + 0.5),
+			math.floor(st.lgtColor.B * 255 + 0.5)
+		},
+		lgtTime = st.lgtTime,
+		lgtBrightness = st.lgtBrightness,
+		lgtExposure = st.lgtExposure,
+		lgtFogEnd = st.lgtFogEnd,
+		lgtGlobalShadows = st.lgtGlobalShadows
+	}
+end
+
+local function applySerializedSettings(dat)
+	if type(dat) ~= "table" then
+		return
+	end
+	if type(dat.mode) == "string" then
+		st.mode = dat.mode
+		setMd()
+	end
+	if type(dat.csync) == "boolean" then
+		setCsEn(dat.csync)
+	end
+	if type(dat.voidspam) == "boolean" then
+		setVsEn(dat.voidspam)
+	end
+	if type(dat.on) == "boolean" then
+		setEn(dat.on)
+	end
+	if type(dat.aimMode) == "string" then
+		st.aimMode = dat.aimMode
+		setAimMd()
+	end
+	if type(dat.aimPartMode) == "string" then
+		st.aimPartMode = dat.aimPartMode
+		setAimPartMd()
+	end
+	if type(dat.aimSmooth) == "number" then
+		st.aimSmooth = dat.aimSmooth
+	end
+	if type(dat.aimOn) == "boolean" then
+		setAimEn(dat.aimOn)
+	end
+	if type(dat.aqSel) == "string" then
+		st.aqSel = dat.aqSel
+	end
+	if type(dat.qOnceSel) == "string" then
+		st.qOnceSel = dat.qOnceSel
+	end
+	if type(dat.aqOn) == "boolean" then
+		setAqEn(dat.aqOn)
+	end
+	if type(dat.lgtColor) == "table" and #dat.lgtColor >= 3 then
+		st.lgtColor = Color3.fromRGB(
+			math.clamp(tonumber(dat.lgtColor[1]) or 165, 0, 255),
+			math.clamp(tonumber(dat.lgtColor[2]) or 200, 0, 255),
+			math.clamp(tonumber(dat.lgtColor[3]) or 255, 0, 255)
+		)
+	end
+	if type(dat.lgtTime) == "number" then
+		st.lgtTime = dat.lgtTime
+		syncSlider(st.lgtTimeSlider, st.lgtTime)
+	end
+	if type(dat.lgtBrightness) == "number" then
+		st.lgtBrightness = dat.lgtBrightness
+		syncSlider(st.lgtBrightSlider, st.lgtBrightness)
+	end
+	if type(dat.lgtExposure) == "number" then
+		st.lgtExposure = dat.lgtExposure
+		syncSlider(st.lgtExpSlider, st.lgtExposure)
+	end
+	if type(dat.lgtFogEnd) == "number" then
+		st.lgtFogEnd = dat.lgtFogEnd
+		syncSlider(st.lgtFogSlider, st.lgtFogEnd)
+	end
+	if type(dat.lgtGlobalShadows) == "boolean" then
+		st.lgtGlobalShadows = dat.lgtGlobalShadows
+		syncTog(st.lgtShadowTog, st.lgtGlobalShadows)
+	end
+	if type(dat.lgtOn) == "boolean" then
+		setLightingEn(dat.lgtOn)
+	end
+end
+
+local function saveNamedConfig(name)
+	if not hasFs() then
+		setCfgSt("Executor file API unavailable")
+		return
+	end
+	local clean = sanitizeCfgName(name)
+	if #clean == 0 then
+		setCfgSt("Enter a valid config name")
+		return
+	end
+	ensDir()
+	local path = userCfgDir .. "/" .. clean .. ".json"
+	local okEnc, enc = pcall(function()
+		return hs:JSONEncode(serializeAllSettings())
+	end)
+	if not okEnc or not enc then
+		setCfgSt("Failed to encode config")
+		return
+	end
+	local okWrite = pcall(writefile, path, enc)
+	if okWrite then
+		refreshCfgDropdown(clean)
+		setCfgSt("Saved '" .. clean .. "'")
+	else
+		setCfgSt("Failed to write '" .. clean .. "'")
+	end
+end
+
+local function loadNamedConfig(name)
+	if not hasFs() then
+		setCfgSt("Executor file API unavailable")
+		return
+	end
+	local clean = sanitizeCfgName(name)
+	if #clean == 0 then
+		setCfgSt("No config selected")
+		return
+	end
+	local path = userCfgDir .. "/" .. clean .. ".json"
+	if not isfile(path) then
+		setCfgSt("Config not found: " .. clean)
+		return
+	end
+	local okRead, raw = pcall(readfile, path)
+	if not okRead or type(raw) ~= "string" then
+		setCfgSt("Failed to read '" .. clean .. "'")
+		return
+	end
+	local okDec, dat = pcall(function()
+		return hs:JSONDecode(raw)
+	end)
+	if not okDec or type(dat) ~= "table" then
+		setCfgSt("Invalid JSON in '" .. clean .. "'")
+		return
+	end
+	applySerializedSettings(dat)
+	setCfgSt("Loaded '" .. clean .. "'")
+end
+
+local function deleteNamedConfig(name)
+	if not hasFs() or typeof(delfile) ~= "function" then
+		setCfgSt("Executor delete API unavailable")
+		return
+	end
+	local clean = sanitizeCfgName(name)
+	if #clean == 0 then
+		setCfgSt("No config selected")
+		return
+	end
+	local path = userCfgDir .. "/" .. clean .. ".json"
+	if not isfile(path) then
+		setCfgSt("Config not found: " .. clean)
+		return
+	end
+	local okDel = pcall(delfile, path)
+	if okDel then
+		refreshCfgDropdown("")
+		setCfgSt("Deleted '" .. clean .. "'")
+	else
+		setCfgSt("Failed to delete '" .. clean .. "'")
 	end
 end
 
@@ -851,7 +1389,7 @@ local function setUiVisible(vis)
 		end
 		for _, root in ipairs(containers) do
 			for _, child in ipairs(root:GetChildren()) do
-				if child ~= st.pcGuiRoot and (child:IsA("ScreenGui") or child:IsA("GuiObject")) then
+				if child ~= st.pcGuiRoot and child ~= st.lgtPickerGui and (child:IsA("ScreenGui") or child:IsA("GuiObject")) then
 					local nm = string.lower(child.Name)
 					if nm:find("obsidian") or nm:find("ragebot") or nm:find("rudra") or nm:find("rivals") then
 						pcall(function()
@@ -2040,6 +2578,91 @@ local function initUi()
 	st.aimMdLbl = aimBox:AddLabel("Aimbot Mode: Humanoid")
 	st.aimPartLbl = aimBox:AddLabel("Lock Target: Head")
 
+	local visualsTab = win:AddTab("Visuals")
+	local lgtBox = visualsTab:AddLeftGroupbox("Lighting")
+
+	st.lgtTog = lgtBox:AddToggle("LightingEnabled", {
+		Text = "Lighting",
+		Default = false,
+		Callback = function(v)
+			setLightingEn(v)
+		end
+	})
+
+	lgtBox:AddButton({
+		Text = "Toggle RGB Picker",
+		Func = function()
+			toggleRgbPicker()
+		end
+	})
+
+	st.lgtTimeSlider = lgtBox:AddSlider("LightingTime", {
+		Text = "Time of Day",
+		Default = st.lgtTime,
+		Min = 0,
+		Max = 24,
+		Rounding = 1,
+		Callback = function(v)
+			st.lgtTime = tonumber(v) or 14
+			if st.lgtOn then
+				applyLighting()
+			end
+		end
+	})
+
+	st.lgtBrightSlider = lgtBox:AddSlider("LightingBrightness", {
+		Text = "Brightness",
+		Default = st.lgtBrightness,
+		Min = 0,
+		Max = 10,
+		Rounding = 1,
+		Callback = function(v)
+			st.lgtBrightness = tonumber(v) or 2
+			if st.lgtOn then
+				applyLighting()
+			end
+		end
+	})
+
+	st.lgtExpSlider = lgtBox:AddSlider("LightingExposure", {
+		Text = "Exposure",
+		Default = st.lgtExposure,
+		Min = -4,
+		Max = 4,
+		Rounding = 1,
+		Callback = function(v)
+			st.lgtExposure = tonumber(v) or 0
+			if st.lgtOn then
+				applyLighting()
+			end
+		end
+	})
+
+	st.lgtFogSlider = lgtBox:AddSlider("LightingFogEnd", {
+		Text = "Fog End",
+		Default = st.lgtFogEnd,
+		Min = 50,
+		Max = 100000,
+		Rounding = 0,
+		Callback = function(v)
+			st.lgtFogEnd = tonumber(v) or 100000
+			if st.lgtOn then
+				applyLighting()
+			end
+		end
+	})
+
+	st.lgtShadowTog = lgtBox:AddToggle("LightingShadows", {
+		Text = "Global Shadows",
+		Default = st.lgtGlobalShadows,
+		Callback = function(v)
+			st.lgtGlobalShadows = v and true or false
+			if st.lgtOn then
+				applyLighting()
+			end
+		end
+	})
+
 	local qTab = win:AddTab("Queue")
 	local aqBox = qTab:AddLeftGroupbox("Auto Queue")
 	local qOpts = gQOpts()
@@ -2093,6 +2716,56 @@ local function initUi()
 	})
 
 	st.aqLbl = aqBox:AddLabel("AutoQueue: Idle")
+
+	local cfgTab = win:AddTab("Configs")
+	local cfgBox = cfgTab:AddLeftGroupbox("Config Manager")
+	local initConfigs = listUserConfigs()
+	if #initConfigs > 0 then
+		st.cfgSel = initConfigs[1]
+	end
+
+	cfgBox:AddInput("ConfigNameInput", {
+		Text = "Config Name",
+		Default = "",
+		Placeholder = "e.g. ranked_csync",
+		Callback = function(v)
+			st.cfgName = tostring(v or "")
+		end
+	})
+
+	cfgBox:AddButton({
+		Text = "Save Config",
+		Func = function()
+			saveNamedConfig(st.cfgName)
+		end
+	})
+
+	st.cfgDropdown = cfgBox:AddDropdown("SavedConfigsDropdown", {
+		Text = "Saved Configs",
+		Values = initConfigs,
+		Default = st.cfgSel,
+		Callback = function(v)
+			if type(v) == "string" then
+				st.cfgSel = v
+			end
+		end
+	})
+
+	cfgBox:AddButton({
+		Text = "Load Config",
+		Func = function()
+			loadNamedConfig(st.cfgSel)
+		end
+	})
+
+	cfgBox:AddButton({
+		Text = "Delete Config",
+		Func = function()
+			deleteNamedConfig(st.cfgSel)
+		end
+	})
+
+	st.cfgStatusLbl = cfgBox:AddLabel("Config Status: Idle")
 
 	ldCfg()
 end
