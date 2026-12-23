@@ -219,6 +219,7 @@ local st = {
 	csync = false,
 	voidspam = false,
 	aimOn = false,
+	aimWallCheck = false,
 	aimMode = "Humanoid",
 	aimPartMode = "Head",
 	aimSmooth = 0,
@@ -258,6 +259,7 @@ local st = {
 	csTog = nil,
 	vsTog = nil,
 	aimTog = nil,
+	aimWallTog = nil,
 	aqTog = nil,
 	lgtTog = nil,
 	lgtTimeSlider = nil,
@@ -858,6 +860,29 @@ local function isEnm(f, lf)
 	return true
 end
 
+local function isClearLine(fromPos, toPos, tgtModel, lc)
+	local dir = toPos - fromPos
+	local dist = dir.Magnitude
+	if dist < 0.05 then
+		return true
+	end
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ign = {}
+	if lc then
+		table.insert(ign, lc)
+	end
+	if tgtModel then
+		table.insert(ign, tgtModel)
+	end
+	params.FilterDescendantsInstances = ign
+	params.IgnoreWater = true
+
+	local res = workspace:Raycast(fromPos, dir.Unit * dist, params)
+	return res == nil
+end
+
 local function gTgt(lf)
 	local lc = lp.Character
 	local lr = gRoot(lc)
@@ -934,6 +959,7 @@ local function gAimTgt(lf, cam)
 	local vp = cam.ViewportSize
 	local mid = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
 	local lpPos = lr.Position
+	local camPos = cam.CFrame.Position
 	local bestPart = nil
 	local bestScore = math.huge
 	local seen = {}
@@ -954,6 +980,12 @@ local function gAimTgt(lf, cam)
 		local r = gRoot(m)
 		if not ap or not r then
 			return
+		end
+
+		if st.aimWallCheck then
+			if not isClearLine(camPos, ap.Position, m, lc) then
+				return
+			end
 		end
 
 		local sp, onScr = cam:WorldToViewportPoint(ap.Position)
@@ -1270,29 +1302,6 @@ local function hasAnyWpn()
 		return true
 	end
 	return false
-end
-
-local function isClearLine(fromPos, toPos, tgtModel, lc)
-	local dir = toPos - fromPos
-	local dist = dir.Magnitude
-	if dist < 0.05 then
-		return true
-	end
-
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	local ign = {}
-	if lc then
-		table.insert(ign, lc)
-	end
-	if tgtModel then
-		table.insert(ign, tgtModel)
-	end
-	params.FilterDescendantsInstances = ign
-	params.IgnoreWater = true
-
-	local res = workspace:Raycast(fromPos, dir.Unit * dist, params)
-	return res == nil
 end
 
 local function isValidSpot(cand, anc, aimPt, tgtModel, lc)
@@ -2251,6 +2260,14 @@ local function initUi()
 		Default = false,
 		Callback = function(v)
 			setAimEn(v)
+		end
+	})
+
+	st.aimWallTog = aimBox:AddToggle("AimbotWallCheck", {
+		Text = "Wall Check",
+		Default = false,
+		Callback = function(v)
+			st.aimWallCheck = v and true or false
 		end
 	})
 
